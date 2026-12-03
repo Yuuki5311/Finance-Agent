@@ -14,6 +14,19 @@ def test_heuristic_parse_ma_stop_position():
     assert rules.source_text == text
 
 
+def test_heuristic_parse_associates_pct_with_nearest_risk_keyword():
+    rules = heuristic_parse("止盈20%，止损8%")
+    assert rules.risk.take_profit_pct == 0.2
+    assert rules.risk.stop_loss_pct == 0.08
+
+
+def test_heuristic_parse_keeps_out_of_range_pct_unparsed():
+    rules = heuristic_parse("止损150%")
+    assert rules.risk.stop_loss_pct is None
+    assert rules.unparsed_clauses == ["止损150%"]
+    StrategyRules.model_validate(rules.model_dump())
+
+
 def test_heuristic_unparsed_only():
     rules = heuristic_parse("根据板块轮动和情绪择时")
     assert rules.unparsed_clauses

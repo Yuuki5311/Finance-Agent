@@ -81,13 +81,11 @@ _SYSTEM = (
 _PCT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
 _MA_RE = re.compile(r"(?:均线|MA|ma)\s*(\d{1,3})", re.IGNORECASE)
 _WINDOW_RE = re.compile(r"(\d{1,3})\s*日")
-
-
-def _pct_to_frac(text: str) -> float | None:
-    m = _PCT_RE.search(text)
-    if not m:
-        return None
-    return float(m.group(1)) / 100.0
+_RISK_KEYWORDS = {
+    "stop_loss_pct": ("止损",),
+    "take_profit_pct": ("止盈",),
+    "max_position_pct": ("持仓上限", "仓位", "单票"),
+}
 
 
 def heuristic_parse(text: str) -> StrategyRules:
@@ -95,7 +93,7 @@ def heuristic_parse(text: str) -> StrategyRules:
     entry: list[RuleClause] = []
     exit_rules: list[RuleClause] = []
     unparsed: list[str] = []
-    risk = RiskRules()
+    risk_values: dict[str, float] = {}
 
     lower = text
     # Entry: breakout / above MA
@@ -113,27 +111,51 @@ def heuristic_parse(text: str) -> StrategyRules:
             window = int(m.group(1))
         exit_rules.append(RuleClause(id="x1", when="close_below_ma", params={"window": window}))
 
-    pcts = [float(x) / 100.0 for x in _PCT_RE.findall(lower)]
-    pct_iter = iter(pcts)
+    keyword_matches = [
+        (field, match)
+        for field, keywords in _RISK_KEYWORDS.items()
+        for keyword in keywords
+        for match in re.finditer(re.escape(keyword), lower)
+    ]
+    candidates: dict[str, list[tuple[float, float]]] = {}
+    for pct_match in _PCT_RE.finditer(lower):
+        if not keyword_matches:
+            break
+        pct_center = (pct_match.start() + pct_match.end()) / 2
+        field, keyword_match = min(
+            keyword_matches,
+            key=lambda item: abs(
+                pct_center - (item[1].start() + item[1].end()) / 2
+            ),
+        )
+        distance = abs(
+            pct_center - (keyword_match.start() + keyword_match.end()) / 2
+        )
+        candidates.setdefault(field, []).append(
+            (distance, float(pct_match.group(1)) / 100.0)
+        )
 
-    def _next_pct(default: float | None = None) -> float | None:
-        return next(pct_iter, default)
+    for field, field_candidates in candidates.items():
+        value = min(field_candidates, key=lambda item: item[0])[1]
+        try:
+            validated = RiskRules.model_validate({field: value})
+        except ValueError:
+            if text.strip() not in unparsed:
+                unparsed.append(text.strip())
+        else:
+            risk_values[field] = getattr(validated, field)
 
-    if "止损" in lower:
-        risk.stop_loss_pct = _next_pct(0.08)
-    if "止盈" in lower:
-        risk.take_profit_pct = _next_pct(_pct_to_frac(lower))
-    if any(k in lower for k in ("仓位", "单票", "持仓上限")) or (
-        "不超过" in lower and "仓" in lower
-    ):
-        # Prefer remaining percentage after stop/take-profit consumption.
-        risk.max_position_pct = _next_pct(_pct_to_frac(lower))
+    if "止损" in lower and "stop_loss_pct" not in candidates:
+        risk_values["stop_loss_pct"] = 0.08
+
+    risk = RiskRules.model_validate(risk_values)
 
     # If nothing structured, keep whole text as unparsed so DSL still validates
     if not entry and not exit_rules and not any(
         [risk.stop_loss_pct, risk.take_profit_pct, risk.max_position_pct]
     ):
-        unparsed.append(text.strip())
+        if text.strip() not in unparsed:
+            unparsed.append(text.strip())
         # minimal always rule so empty structured strategies with only unparsed still need
         # at least one clause OR unparsed — StrategyRules allows unparsed-only
     else:
