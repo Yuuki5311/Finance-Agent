@@ -70,6 +70,76 @@ def _eval_clause(clause: RuleClause, bars: list[dict]) -> tuple[str, str]:
     return "unknown", f"unsupported when={when}"
 
 
+def max_entry_lookback(rules_list: list[StrategyRules]) -> int:
+    windows = [20]
+    for rules in rules_list:
+        for clause in rules.entry:
+            windows.append(int(clause.params.get("window", 20)))
+    return max(windows)
+
+
+def entries_passed(
+    rules: StrategyRules, bars: list[dict]
+) -> tuple[bool, list[dict]]:
+    details = []
+    ok = True
+    if not rules.entry:
+        return True, [{"note": "no entry clauses", "status": "passed"}]
+    for clause in rules.entry:
+        status, note = _eval_clause(clause, bars)
+        details.append(
+            {
+                "id": clause.id,
+                "when": clause.when,
+                "status": status,
+                "note": note,
+            }
+        )
+        if status != "passed":
+            ok = False
+    return ok, details
+
+
+def scan_strategies_in_range(
+    rules_by_id: dict[str, StrategyRules],
+    bars: list[dict],
+    start: str,
+    end: str,
+) -> dict:
+    hit_dates: list[str] = []
+    per_day: dict[str, dict] = {}
+    first_hit_notes: list[dict] = []
+
+    for index, bar in enumerate(bars):
+        trade_date = str(bar["trade_date"])
+        if trade_date < start or trade_date > end:
+            continue
+
+        strategy_results = {}
+        for strategy_id, rules in rules_by_id.items():
+            passed, details = entries_passed(rules, bars[: index + 1])
+            strategy_results[strategy_id] = {
+                "passed": passed,
+                "details": details,
+            }
+        per_day[trade_date] = strategy_results
+
+        if all(result["passed"] for result in strategy_results.values()):
+            hit_dates.append(trade_date)
+            if not first_hit_notes:
+                first_hit_notes = [
+                    {"strategy_id": strategy_id, **detail}
+                    for strategy_id, result in strategy_results.items()
+                    for detail in result["details"]
+                ]
+
+    return {
+        "hit_dates": hit_dates,
+        "per_day": per_day,
+        "first_hit_notes": first_hit_notes,
+    }
+
+
 def evaluate_strategy_fit(rules: StrategyRules, bars: list[dict]) -> dict[str, Any]:
     passed: list[dict] = []
     failed: list[dict] = []
