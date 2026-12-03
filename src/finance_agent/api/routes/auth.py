@@ -3,7 +3,12 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from finance_agent.api.schemas import LoginRequest, RegisterRequest, TokenResponse, UserOut
+from finance_agent.api.schemas import (
+    LoginRequest,
+    RegisterRequest,
+    TokenResponse,
+    UserOut,
+)
 from finance_agent.auth.deps import get_current_user
 from finance_agent.auth.passwords import hash_password, verify_password
 from finance_agent.auth.tokens import create_access_token

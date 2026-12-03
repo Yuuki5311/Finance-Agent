@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from finance_agent.api.routes import auth, health
+from finance_agent.api.routes import auth, health, jobs
 
 app = FastAPI(title="Finance Agent API")
 
@@ -15,3 +15,4 @@ app.add_middleware(
 
 app.include_router(health.router)
 app.include_router(auth.router)
+app.include_router(jobs.router)
