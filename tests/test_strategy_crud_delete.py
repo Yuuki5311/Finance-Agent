@@ -71,22 +71,24 @@ async def test_patch_and_delete_strategy_clears_job_version_fk(client, factory):
         assert versions == []
 
 
-async def test_cannot_patch_or_delete_others_strategy(client, factory):
+async def test_member_and_admin_cannot_patch_or_delete_others_strategy(client, factory):
     owner = await _headers(factory)
     other = await _headers(factory)
+    admin = await _headers(factory, role="admin")
     created = await _create_strategy(client, {"Authorization": owner["Authorization"]})
     strategy_id = created["strategy"]["id"]
-    other_auth = {"Authorization": other["Authorization"]}
 
-    patched = await client.patch(
-        f"/strategies/{strategy_id}",
-        headers=other_auth,
-        json={"name": "stolen"},
-    )
-    assert patched.status_code == 403
+    for identity in (other, admin):
+        auth = {"Authorization": identity["Authorization"]}
+        patched = await client.patch(
+            f"/strategies/{strategy_id}",
+            headers=auth,
+            json={"name": "stolen"},
+        )
+        assert patched.status_code == 403
 
-    deleted = await client.delete(f"/strategies/{strategy_id}", headers=other_auth)
-    assert deleted.status_code == 403
+        deleted = await client.delete(f"/strategies/{strategy_id}", headers=auth)
+        assert deleted.status_code == 403
     assert (
         await client.get(
             f"/strategies/{strategy_id}",

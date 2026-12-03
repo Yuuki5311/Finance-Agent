@@ -180,6 +180,8 @@ async def patch_strategy(
     session: AsyncSession = Depends(get_session),
 ):
     strat = await _owned_strategy(strategy_id, user, session)
+    if strat.owner_user_id != user.id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only owner can update strategy")
     if body.name is not None:
         strat.name = body.name.strip()
     if body.description is not None:
@@ -202,6 +204,8 @@ async def delete_strategy(
     session: AsyncSession = Depends(get_session),
 ):
     strat = await _owned_strategy(strategy_id, user, session)
+    if strat.owner_user_id != user.id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only owner can delete strategy")
     version_ids = select(StrategyVersion.id).where(StrategyVersion.strategy_id == strat.id)
     await session.execute(
         update(Job).where(Job.strategy_version_id.in_(version_ids)).values(strategy_version_id=None)
