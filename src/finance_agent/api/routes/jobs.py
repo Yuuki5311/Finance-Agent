@@ -12,10 +12,12 @@ from finance_agent.api.schemas import (
     JobOut,
     ReportOut,
     SingleStockJobRequest,
+    StrategyScreenJobRequest,
 )
 from finance_agent.auth.deps import get_current_user
 from finance_agent.db.models import Job, RunSnapshot, Strategy, StrategyVersion, User
 from finance_agent.db.session import get_session
+from finance_agent.strategies.universe import normalize_tickers
 from finance_agent.worker.settings import redis_settings
 
 logger = logging.getLogger(__name__)
@@ -105,6 +107,58 @@ async def create_single_stock_job(
     return JobCreatedOut(job_id=job.id)
 
 
+@router.post(
+    "/strategy-screen",
+    response_model=JobCreatedOut,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def create_strategy_screen_job(
+    body: StrategyScreenJobRequest,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    enqueue: Enqueue = Depends(get_enqueue),
+):
+    for version_id in body.strategy_version_ids:
+        await _authorized_strategy_version(version_id, user, session)
+    tickers = body.tickers
+    if body.universe == "custom":
+        tickers = normalize_tickers(tickers or [])[:500]
+        if not tickers:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "Custom universe must contain at least one valid ticker",
+            )
+    job = Job(
+        owner_user_id=user.id,
+        job_type="strategy_screen",
+        status="queued",
+        input_json={
+            "strategy_version_ids": [
+                str(version_id) for version_id in body.strategy_version_ids
+            ],
+            "start": body.start,
+            "end": body.end,
+            "universe": body.universe,
+            "tickers": tickers,
+            "sample_size": body.sample_size,
+        },
+        strategy_version_id=body.strategy_version_ids[0],
+    )
+    session.add(job)
+    await session.commit()
+    try:
+        await enqueue(str(job.id))
+    except Exception as exc:
+        logger.exception("Failed to enqueue job %s", job.id)
+        job.status = "failed"
+        job.error_text = f"enqueue failed: {type(exc).__name__}: {exc}"
+        await session.commit()
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "Could not enqueue job"
+        )
+    return JobCreatedOut(job_id=job.id)
+
+
 @router.get("/{job_id}", response_model=JobOut)
 async def get_job(
     job_id: UUID,
@@ -113,11 +167,24 @@ async def get_job(
 ):
     job = await _load_authorized_job(job_id, user, session)
     result = job.result_json or {}
-    summary = (
-        {"ticker": result.get("ticker"), "as_of": result.get("as_of"), "source_count": len(result.get("sources") or [])}
-        if result
-        else None
-    )
+    if job.job_type == "strategy_screen":
+        summary = {
+            "universe": result.get("universe"),
+            "universe_note": result.get("universe_note"),
+            "match_count": len(result.get("matches") or []),
+            "scanned": result.get("scanned"),
+            "progress": result.get("progress"),
+        }
+    else:
+        summary = (
+            {
+                "ticker": result.get("ticker"),
+                "as_of": result.get("as_of"),
+                "source_count": len(result.get("sources") or []),
+            }
+            if result
+            else None
+        )
     return JobOut(
         id=job.id,
         job_type=job.job_type,

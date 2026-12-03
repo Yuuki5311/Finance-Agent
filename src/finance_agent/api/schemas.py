@@ -1,7 +1,8 @@
-from datetime import datetime
+from datetime import date, datetime
+from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class RegisterRequest(BaseModel):
@@ -29,6 +30,26 @@ class SingleStockJobRequest(BaseModel):
     query: str = Field(min_length=1, max_length=2000)
     strategy_version_ids: list[UUID] | None = None
     strategy_version_id: UUID | None = None
+
+
+class StrategyScreenJobRequest(BaseModel):
+    strategy_version_ids: list[UUID] = Field(min_length=1)
+    start: str
+    end: str
+    universe: Literal["connect_sample", "custom", "all_a"] | None = None
+    tickers: list[str] | None = None
+    sample_size: int = Field(default=100, ge=1, le=500)
+
+    @model_validator(mode="after")
+    def validate_date_range(self):
+        try:
+            start = date.fromisoformat(self.start)
+            end = date.fromisoformat(self.end)
+        except ValueError as exc:
+            raise ValueError("start and end must be ISO dates") from exc
+        if start > end:
+            raise ValueError("start must be on or before end")
+        return self
 
 
 class StrategyDraftRequest(BaseModel):
