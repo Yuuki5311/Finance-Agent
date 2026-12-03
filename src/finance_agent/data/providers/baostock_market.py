@@ -1,7 +1,9 @@
 import asyncio
+import logging
 import re
 import threading
 from datetime import UTC, datetime, timedelta
+from importlib.resources import files
 
 import akshare as ak
 import baostock as bs
@@ -12,6 +14,7 @@ from finance_agent.data.types import Bar, BarsResult, DataMeta
 _ADJUST_FLAGS = {"hfq": "1", "qfq": "2", "none": "3"}
 _BS_LOCK = threading.Lock()
 _FIELDS = "date,open,high,low,close,volume,amount"
+_LOGGER = logging.getLogger(__name__)
 
 
 def to_baostock_code(ticker: str) -> str:
@@ -57,7 +60,27 @@ def _fetch_a_share_universe_sync(exclude_st: bool) -> list[str]:
             bs.logout()
 
 
-def _fetch_connect_universe_sync(exclude_st: bool) -> list[str]:
+def _load_static_connect_universe() -> list[str]:
+    snapshot = (
+        files("finance_agent.data")
+        .joinpath("static")
+        .joinpath("connect_universe.txt")
+        .read_text(encoding="utf-8")
+    )
+    codes = [
+        line.strip()
+        for line in snapshot.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    unique_codes = list(dict.fromkeys(codes))
+    if len(unique_codes) < 150 or any(
+        re.fullmatch(r"\d{6}", code) is None for code in unique_codes
+    ):
+        raise RuntimeError("Built-in Connect universe snapshot is invalid")
+    return unique_codes
+
+
+def _fetch_connect_universe_from_akshare_sync(exclude_st: bool) -> list[str]:
     # BaoStock 0.8.x does not expose Connect constituent APIs. AkShare is
     # already a production dependency and its northbound holdings endpoint
     # supplies the union of Shanghai and Shenzhen Connect stocks.
@@ -85,6 +108,17 @@ def _fetch_connect_universe_sync(exclude_st: bool) -> list[str]:
     if not codes:
         raise RuntimeError("AkShare Connect universe query returned no stocks")
     return codes
+
+
+def _fetch_connect_universe_sync(exclude_st: bool) -> list[str]:
+    try:
+        return _fetch_connect_universe_from_akshare_sync(exclude_st)
+    except Exception:
+        _LOGGER.warning(
+            "Live AkShare Connect universe unavailable; using built-in snapshot",
+            exc_info=True,
+        )
+        return _load_static_connect_universe()
 
 
 def _fetch_bars_sync(ticker: str, start: str, end: str, adjust: str) -> list[Bar]:

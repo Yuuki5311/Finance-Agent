@@ -120,3 +120,20 @@ async def test_baostock_connect_universe_falls_back_to_akshare(monkeypatch):
 
     assert result == ["600000", "000001"]
     assert calls["symbol"] == "北向持股"
+
+
+async def test_baostock_connect_universe_uses_static_fallback_when_akshare_fails(
+    monkeypatch,
+):
+    def unavailable(**_kwargs):
+        raise RuntimeError("AkShare endpoint unavailable")
+
+    monkeypatch.setattr(bm.ak, "stock_hsgt_stock_statistics_em", unavailable)
+
+    result = await bm.BaoStockMarketProvider().list_connect_universe()
+
+    assert len(result) >= 150
+    assert len(result) == len(set(result))
+    assert any(code.startswith("6") for code in result)
+    assert any(code.startswith(("0", "3")) for code in result)
+    assert all(len(code) == 6 and code.isdigit() for code in result)
