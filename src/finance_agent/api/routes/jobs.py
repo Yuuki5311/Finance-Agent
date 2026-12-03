@@ -168,10 +168,18 @@ async def get_job(
     job = await _load_authorized_job(job_id, user, session)
     result = job.result_json or {}
     if job.job_type == "strategy_screen":
+        matches = [
+            {
+                "ticker": match.get("ticker"),
+                "hit_dates": match.get("hit_dates") or [],
+            }
+            for match in result.get("matches") or []
+        ]
         summary = {
             "universe": result.get("universe"),
             "universe_note": result.get("universe_note"),
-            "match_count": len(result.get("matches") or []),
+            "matches": matches,
+            "match_count": len(matches),
             "scanned": result.get("scanned"),
             "progress": result.get("progress"),
         }

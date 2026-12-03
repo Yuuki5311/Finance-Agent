@@ -104,6 +104,11 @@ async def test_screen_default_connect_sample_has_note(client, factory):
     assert job["result_summary"]["universe"] == "connect_sample"
     assert job["result_summary"]["scanned"] == 3
     assert job["result_summary"]["match_count"] == 3
+    assert job["result_summary"]["matches"] == [
+        {"ticker": match["ticker"], "hit_dates": match["hit_dates"]}
+        for match in job["result_summary"]["matches"]
+    ]
+    assert len(job["result_summary"]["matches"]) == 3
     assert "随机抽取" in job["result_summary"]["universe_note"]
 
     report = await client.get(f"/jobs/{job_id}/report", headers=headers)

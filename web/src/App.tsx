@@ -15,7 +15,7 @@ import {
   patchStrategy,
   register,
 } from './api'
-import type { Report, Source, StrategyDraft, StrategyListItem } from './api'
+import type { Report, Source, StrategyDraft, StrategyListItem, StrategyScreenMatch } from './api'
 
 const TOKEN_KEY = 'finance_agent_token'
 const POLL_MS = 2000
@@ -28,14 +28,6 @@ function initialStartDate(): string {
   const date = new Date()
   date.setMonth(date.getMonth() - 1)
   return isoDate(date)
-}
-
-function parseScreenMatches(markdown: string): Array<{ ticker: string; hitDates: string }> {
-  const matchSection = markdown.split('## 命中')[1]?.split('## 扫描错误')[0] ?? ''
-  return [...matchSection.matchAll(/^- `([^`]+)`：(.+)$/gm)].map((match) => ({
-    ticker: match[1],
-    hitDates: match[2],
-  }))
 }
 
 function sourceLabel(s: Source): { text: string; url?: string } {
@@ -78,6 +70,7 @@ export default function App() {
   const [screenStatus, setScreenStatus] = useState('')
   const [screenError, setScreenError] = useState('')
   const [screenReport, setScreenReport] = useState<Report | null>(null)
+  const [screenMatches, setScreenMatches] = useState<StrategyScreenMatch[]>([])
   const [universeNote, setUniverseNote] = useState('')
   const screenTimer = useRef<number | null>(null)
 
@@ -134,6 +127,7 @@ export default function App() {
     setScreenJobId(null)
     setScreenStatus('')
     setScreenReport(null)
+    setScreenMatches([])
     setDraft(null)
   }
 
@@ -220,8 +214,17 @@ export default function App() {
     setStrategyMsg('')
     try {
       await Promise.all(selectedStrategyIds.map((id) => deleteStrategy(token, id)))
+      const remainingStrategies = await listStrategies(token)
+      const remainingVersionIds = new Set(
+        remainingStrategies.flatMap((strategy) =>
+          strategy.latest_version ? [strategy.latest_version.id] : [],
+        ),
+      )
+      setStrategies(remainingStrategies)
       setSelectedStrategyIds([])
-      await refreshStrategies(token)
+      setAnalysisVersionIds((ids) => ids.filter((id) => remainingVersionIds.has(id)))
+      setScreenVersionIds((ids) => ids.filter((id) => remainingVersionIds.has(id)))
+      setEditingStrategyId((id) => (id && selectedStrategyIds.includes(id) ? null : id))
       setStrategyMsg('已删除选中策略')
     } catch (err) {
       setStrategyMsg((err as Error).message)
@@ -290,6 +293,7 @@ export default function App() {
     stopScreenPolling()
     setScreenError('')
     setScreenReport(null)
+    setScreenMatches([])
     setUniverseNote('')
     setScreenStatus('queued')
     try {
@@ -309,7 +313,8 @@ export default function App() {
           const job = await getJob(token, id)
           setScreenStatus(job.status)
           const note = job.result_summary?.universe_note
-          if (typeof note === 'string') setUniverseNote(note)
+          setUniverseNote(note ?? '')
+          setScreenMatches(job.result_summary?.matches ?? [])
           if (job.status === 'succeeded') {
             stopScreenPolling()
             setScreenReport(await getReport(token, id))
@@ -334,7 +339,6 @@ export default function App() {
 
   const busy = status === 'queued' || status === 'running'
   const screenBusy = screenStatus === 'queued' || screenStatus === 'running'
-  const screenMatches = screenReport ? parseScreenMatches(screenReport.report_markdown) : []
 
   return (
     <div style={{ maxWidth: 800, margin: '0 auto', padding: 16, fontFamily: 'system-ui, sans-serif' }}>
@@ -643,7 +647,9 @@ export default function App() {
                       {screenMatches.map((match) => (
                         <tr key={match.ticker}>
                           <td style={{ borderBottom: '1px solid #eee', padding: 6 }}>{match.ticker}</td>
-                          <td style={{ borderBottom: '1px solid #eee', padding: 6 }}>{match.hitDates}</td>
+                          <td style={{ borderBottom: '1px solid #eee', padding: 6 }}>
+                            {match.hit_dates.join('、')}
+                          </td>
                         </tr>
                       ))}
                     </tbody>

@@ -2,12 +2,29 @@ export const API_BASE: string = import.meta.env.VITE_API_BASE ?? 'http://localho
 
 export type Source = Record<string, unknown>
 
+export interface StrategyScreenMatch {
+  ticker: string
+  hit_dates: string[]
+}
+
+export interface JobResultSummary {
+  ticker?: string | null
+  as_of?: string | null
+  source_count?: number
+  universe?: string | null
+  universe_note?: string | null
+  matches?: StrategyScreenMatch[]
+  match_count?: number
+  scanned?: number | null
+  progress?: unknown
+}
+
 export interface JobStatus {
   id: string
   job_type: string
   status: string
   error_text: string | null
-  result_summary: Record<string, unknown> | null
+  result_summary: JobResultSummary | null
 }
 
 export interface Report {
