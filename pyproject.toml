@@ -36,3 +36,5 @@ packages = ["src/finance_agent"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["src"]
+addopts = "-m 'not integration'"
+markers = ["integration: live network tests (deselected by default)"]
