@@ -23,8 +23,8 @@ class DataService:
         cache: BarsCache | None = None,
     ) -> None:
         self._market = market
-        self._fundamentals = fundamentals  # wired in Task 6
-        self._announcements = announcements  # wired in Task 6
+        self._fundamentals = fundamentals
+        self._announcements = announcements
         self._cache: BarsCache = cache or NullBarsCache()
         self.market_provider_name = market_provider_name
 
@@ -38,6 +38,34 @@ class DataService:
         result = await self._market.get_bars(ticker, start, end, adjust)
         await self._cache.set(key, result)
         return result
+
+
+def _build_fundamentals(name: str) -> FundamentalProvider | None:
+    if name == "akshare":
+        from finance_agent.data.providers.akshare_fundamentals import (
+            AkShareFundamentalProvider,
+        )
+
+        return AkShareFundamentalProvider()
+    if name in ("", "none", "fake"):
+        return None
+    raise ValueError(
+        f"Unknown data_provider_fundamentals: {name!r} (expected 'akshare' or 'none')"
+    )
+
+
+def _build_announcements(name: str) -> AnnouncementProvider | None:
+    if name == "akshare":
+        from finance_agent.data.providers.akshare_announcements import (
+            AkShareAnnouncementProvider,
+        )
+
+        return AkShareAnnouncementProvider()
+    if name in ("", "none", "fake"):
+        return None
+    raise ValueError(
+        f"Unknown data_provider_announcements: {name!r} (expected 'akshare' or 'none')"
+    )
 
 
 def build_data_service(settings: Settings) -> DataService:
@@ -57,10 +85,12 @@ def build_data_service(settings: Settings) -> DataService:
         raise ValueError(
             f"Unknown data_provider_market: {name!r} (expected 'baostock' or 'fake')"
         )
+    fundamentals = _build_fundamentals(settings.data_provider_fundamentals)
+    announcements = _build_announcements(settings.data_provider_announcements)
     return DataService(
         market=market,
-        fundamentals=None,
-        announcements=None,
+        fundamentals=fundamentals,
+        announcements=announcements,
         market_provider_name=name,
         cache=cache,
     )

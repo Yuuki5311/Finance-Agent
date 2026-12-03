@@ -18,6 +18,8 @@ class DataMeta(BaseModel):
     fetched_at: str  # ISO8601
     pit_compliant: bool = False
     pit_approx: bool = True
+    degraded: bool = False
+    note: str | None = None
 
 
 class BarsResult(BaseModel):
