@@ -24,7 +24,7 @@
 | 多策略组合 | AND：同一评测日全部所选策略的 entry 均 `passed` |
 | 日期条件 | `[start, end]` 内**任意交易日**命中即可入选；记录 `hit_dates` |
 | 策略自带回看窗 | 按该命中日截面计算（如 MA20），不要求区间内每日成立 |
-| 股票池 | 用户可选 `custom`（自填代码列表）或 `all_a`（全市 A 股） |
+| 股票池 | 用户可选 `custom` / `all_a`；**未指定时默认** `connect_sample`（沪股通∪深股通随机 100 只，结果须披露） |
 | 执行模型 | 复用 Job + ARQ 异步任务（`job_type=strategy_screen`） |
 | 入选硬条件 | 仅 entry；exit/risk 写入说明，不决定入选 |
 
@@ -72,16 +72,21 @@ flowchart LR
   "strategy_version_ids": ["..."],
   "start": "2024-01-01",
   "end": "2024-03-31",
-  "universe": "custom",
-  "tickers": ["600519", "000001"]
+  "universe": "connect_sample",
+  "tickers": null,
+  "sample_size": 100
 }
 ```
 
-- `universe=all_a` 时可不传 `tickers`（忽略若传入）。
+- `universe` 缺省或未传：视为 `connect_sample`。
+- `universe=all_a` / `connect_sample` 时可不传 `tickers`（忽略若传入）。
 - `result_json`：
 
 ```json
 {
+  "universe": "connect_sample",
+  "universe_note": "未指定股票池：已从沪股通与深股通标的中随机抽取 100 只进行筛选，结果不代表全市场。",
+  "sampled_tickers": ["600519", "000001"],
   "matches": [
     {
       "ticker": "600519",
@@ -89,13 +94,14 @@ flowchart LR
       "per_strategy": [{"strategy_version_id": "...", "notes": "..."}]
     }
   ],
-  "scanned": 120,
+  "scanned": 100,
   "errors": [{"ticker": "999999", "error": "no bars"}],
-  "progress": {"done": 120, "total": 120}
+  "progress": {"done": 100, "total": 100}
 }
 ```
 
-无需新表；可选在 `RunSnapshot` 写入选股 markdown 报告。
+- `universe_note`：凡 `connect_sample`（含默认）**必须**非空，Web/报告原文展示；`custom`/`all_a` 可为 null 或简短说明。
+- 无需新表；`RunSnapshot` 报告开头同样写入该披露句。
 
 ## 评测语义
 
@@ -121,13 +127,16 @@ flowchart LR
 
 | universe | 行为 |
 |----------|------|
+| `connect_sample`（**默认**） | 拉取沪股通 ∪ 深股通成分，**随机抽取** `sample_size`（默认 **100**，上限 500）只；写入 `sampled_tickers` + 强制 `universe_note` 披露「随机抽样、非全市场」 |
 | `custom` | 必填非空 `tickers`；规范化为 6 位 A 股代码；单次上限 **500**；非法/无数据记入 `errors`，不中断整 job |
 | `all_a` | `DataService.list_a_share_universe(exclude_st=...)`；`exclude_st` 取所选策略 `universe_hints` 的并集偏好（任一对 ST 排除则排除） |
 
+解析规则：请求省略 `universe`、或传空 → `connect_sample`。Web 默认选中「未指定（沪深股通随机 100）」并在提交前提示。
+
 Provider：
 
-- BaoStock / AkShare：实现真实（或可交易）A 股列表。
-- Fake：返回固定演示列表，保证无外网/无 Key 可测全市路径。
+- BaoStock / AkShare：`list_a_share_universe`；另实现 `list_connect_universe()`（沪股通+深股通，去重）。抽样用可复现可选 `seed`（MVP 可不暴露 API，内部 `secrets.SystemRandom` 即可）。
+- Fake：沪深股通与全市均返回固定演示列表；`connect_sample` 从演示列表抽 ≤100 只，保证无外网可测默认路径。
 
 全市任务可能耗时长；worker 批处理；至少保证最终完整 `result_json`；MVP 写入最终 `progress`，轮询期可更新 `progress`（尽力而为）。
 
@@ -157,14 +166,14 @@ Provider：
 
 - [`src/finance_agent/worker/`](src/finance_agent/worker/)：`run_job` 按 `job_type` 分支。
 - [`src/finance_agent/strategies/evaluate.py`](src/finance_agent/strategies/evaluate.py)：新增 `evaluate_entries_as_of`、`scan_strategies_in_range`。
-- [`src/finance_agent/data/`](src/finance_agent/data/)：协议与各 provider 增加 `list_a_share_universe`。
+- [`src/finance_agent/data/`](src/finance_agent/data/)：协议与各 provider 增加 `list_a_share_universe`、`list_connect_universe`。
 - 单标图：`apply_user_strategy` 改为加载多个版本，AND 汇总契合度章节。
 
 ## Web
 
 - 策略列表：多选勾选、删除、改名、NL 解析后升版。
 - 单标分析：策略多选 + AND 提示。
-- 「策略选股」：多选策略、起止日期、宇宙（自定义 textarea / 全市 A 股）、提交后轮询，表格展示 ticker / hit_dates。
+- 「策略选股」：多选策略、起止日期、宇宙三选一——**默认「未指定（沪深股通随机 100）」** / 自定义 textarea / 全市 A 股；结果区**置顶展示** `universe_note`；表格展示 ticker / hit_dates。
 
 ## 测试
 
@@ -172,6 +181,7 @@ Provider：
 - 多策略 AND：两策略同日双过入选；仅一过不入选。
 - 区间扫描：仅中间某日命中可断言。
 - `custom` 选股 API + fake bars。
+- 默认/`connect_sample`：结果含 `universe_note` 与长度 ≤100 的 `sampled_tickers`（fake）。
 - `all_a` + fake 演示宇宙走通。
 - 单标 `strategy_version_ids` 兼容旧单字段。
 
