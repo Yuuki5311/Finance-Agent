@@ -47,6 +47,11 @@ class StrategyCreateRequest(BaseModel):
     changelog: str | None = "initial"
 
 
+class StrategyPatchRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    description: str | None = None
+
+
 class StrategyVersionCreateRequest(BaseModel):
     rules_json: dict
     changelog: str | None = None

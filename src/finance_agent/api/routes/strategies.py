@@ -1,21 +1,22 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from finance_agent.api.schemas import (
     StrategyCreateRequest,
     StrategyDetailOut,
-    StrategyDraftRequest,
     StrategyDraftOut,
+    StrategyDraftRequest,
     StrategyListItemOut,
     StrategyOut,
+    StrategyPatchRequest,
     StrategyVersionCreateRequest,
     StrategyVersionOut,
 )
 from finance_agent.auth.deps import get_current_user
-from finance_agent.db.models import Strategy, StrategyVersion, User
+from finance_agent.db.models import Job, Strategy, StrategyVersion, User
 from finance_agent.db.session import get_session
 from finance_agent.strategies.dsl import StrategyRules
 from finance_agent.strategies.parse_nl import parse_strategy_nl
@@ -169,6 +170,45 @@ async def get_strategy(
         versions=version_outs,
         latest_version_id=latest_id,
     )
+
+
+@router.patch("/{strategy_id}", response_model=StrategyOut)
+async def patch_strategy(
+    strategy_id: UUID,
+    body: StrategyPatchRequest,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    strat = await _owned_strategy(strategy_id, user, session)
+    if body.name is not None:
+        strat.name = body.name.strip()
+    if body.description is not None:
+        strat.description = body.description.strip()
+    await session.commit()
+    await session.refresh(strat)
+    return StrategyOut(
+        id=strat.id,
+        name=strat.name,
+        description=strat.description,
+        visibility=strat.visibility,
+        created_at=strat.created_at,
+    )
+
+
+@router.delete("/{strategy_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_strategy(
+    strategy_id: UUID,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    strat = await _owned_strategy(strategy_id, user, session)
+    version_ids = select(StrategyVersion.id).where(StrategyVersion.strategy_id == strat.id)
+    await session.execute(
+        update(Job).where(Job.strategy_version_id.in_(version_ids)).values(strategy_version_id=None)
+    )
+    await session.execute(delete(StrategyVersion).where(StrategyVersion.strategy_id == strat.id))
+    await session.delete(strat)
+    await session.commit()
 
 
 @router.post("/{strategy_id}/versions", response_model=StrategyVersionOut, status_code=status.HTTP_201_CREATED)
