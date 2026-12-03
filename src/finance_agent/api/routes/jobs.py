@@ -120,8 +120,9 @@ async def create_strategy_screen_job(
 ):
     for version_id in body.strategy_version_ids:
         await _authorized_strategy_version(version_id, user, session)
+    universe = body.universe or "connect_sample"
     tickers = body.tickers
-    if body.universe == "custom":
+    if universe == "custom":
         tickers = normalize_tickers(tickers or [])[:500]
         if not tickers:
             raise HTTPException(
@@ -138,7 +139,7 @@ async def create_strategy_screen_job(
             ],
             "start": body.start,
             "end": body.end,
-            "universe": body.universe,
+            "universe": universe,
             "tickers": tickers,
             "sample_size": body.sample_size,
         },
@@ -172,12 +173,14 @@ async def get_job(
             {
                 "ticker": match.get("ticker"),
                 "hit_dates": match.get("hit_dates") or [],
+                "per_strategy": match.get("per_strategy") or [],
             }
             for match in result.get("matches") or []
         ]
         summary = {
             "universe": result.get("universe"),
             "universe_note": result.get("universe_note"),
+            "sampled_tickers": result.get("sampled_tickers"),
             "matches": matches,
             "match_count": len(matches),
             "scanned": result.get("scanned"),

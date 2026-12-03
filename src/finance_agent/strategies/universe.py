@@ -6,6 +6,25 @@ CONNECT_SAMPLE_NOTE = (
 )
 
 
+def to_market_ticker(code: str) -> str:
+    """Convert a bare six-digit A-share code to ``CODE.EXCHANGE``."""
+    normalized = code.strip()
+    if not re.fullmatch(r"\d{6}", normalized):
+        raise ValueError(f"Invalid A-share code: {code!r}")
+    exchange = {
+        "6": "SH",
+        "9": "SH",
+        "0": "SZ",
+        "2": "SZ",
+        "3": "SZ",
+        "4": "BJ",
+        "8": "BJ",
+    }.get(normalized[0])
+    if exchange is None:
+        raise ValueError(f"Unsupported A-share code: {code!r}")
+    return f"{normalized}.{exchange}"
+
+
 def normalize_tickers(raw: list[str]) -> list[str]:
     normalized: list[str] = []
     seen: set[str] = set()

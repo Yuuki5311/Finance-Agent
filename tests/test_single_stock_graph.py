@@ -7,7 +7,10 @@ from sqlalchemy.pool import NullPool
 
 from finance_agent.agents.nodes import fetch_and_report as far
 from finance_agent.agents.nodes import parse_intent as pi
-from finance_agent.agents.nodes.apply_user_strategy import apply_user_strategy
+from finance_agent.agents.nodes.apply_user_strategy import (
+    _insert_fit_before_disclaimer,
+    apply_user_strategy,
+)
 from finance_agent.agents.single_stock_graph import (
     build_single_stock_graph,
     run_single_stock_job,
@@ -156,6 +159,15 @@ async def test_empty_strategy_version_ids_skips_legacy_strategy_fit(factory):
 
 def test_build_graph_compiles():
     assert build_single_stock_graph() is not None
+
+
+def test_fit_insertion_preserves_single_underscore_disclaimer():
+    report = "# Report\n\n_All figures are taken directly from sources._"
+
+    updated = _insert_fit_before_disclaimer(report, "## Strategy fit")
+
+    assert updated.endswith("_All figures are taken directly from sources._")
+    assert "__All figures" not in updated
 
 
 def test_guardrail():

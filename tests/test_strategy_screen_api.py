@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 
 import pytest
@@ -6,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from finance_agent.agents.strategy_screen import run_strategy_screen_job
 from finance_agent.api.main import app
 from finance_agent.api.routes.jobs import get_enqueue
 from finance_agent.auth.passwords import hash_password
@@ -101,11 +103,16 @@ async def test_screen_default_connect_sample_has_note(client, factory):
     job_id = response.json()["job_id"]
     job = (await client.get(f"/jobs/{job_id}", headers=headers)).json()
     assert job["status"] == "succeeded", job
+    assert job["input"]["universe"] == "connect_sample"
     assert job["result_summary"]["universe"] == "connect_sample"
     assert job["result_summary"]["scanned"] == 3
     assert job["result_summary"]["match_count"] == 3
     assert job["result_summary"]["matches"] == [
-        {"ticker": match["ticker"], "hit_dates": match["hit_dates"]}
+        {
+            "ticker": match["ticker"],
+            "hit_dates": match["hit_dates"],
+            "per_strategy": match["per_strategy"],
+        }
         for match in job["result_summary"]["matches"]
     ]
     assert len(job["result_summary"]["matches"]) == 3
@@ -139,6 +146,16 @@ async def test_screen_empty_universe_uses_connect_sample_with_note(client, facto
 
 
 async def test_screen_custom_normalizes_tickers_and_returns_matches(client, factory):
+    class RecordingProvider(FakeMarketDataProvider):
+        def __init__(self):
+            self.requested_tickers: list[str] = []
+
+        async def get_bars(self, ticker, start, end, adjust="qfq"):
+            self.requested_tickers.append(ticker)
+            return await super().get_bars(ticker, start, end, adjust)
+
+    provider = RecordingProvider()
+    registry.set_data_service(DataService(provider, None, None, "fake"))
     headers, version_id = await _strategy(factory)
     response = await client.post(
         "/jobs/strategy-screen",
@@ -162,12 +179,58 @@ async def test_screen_custom_normalizes_tickers_and_returns_matches(client, fact
             )
         ).scalar_one()
     assert job.status == "succeeded"
-    assert job.result_json["tickers"] == ["600000", "000001"]
+    assert job.result_json["sampled_tickers"] == ["600000", "000001"]
+    assert job.result_json["progress"] == {"done": 2, "total": 2}
+    assert provider.requested_tickers == ["600000.SH", "000001.SZ"]
     assert {match["ticker"] for match in job.result_json["matches"]} == {
         "600000",
         "000001",
     }
+    assert all("per_strategy" in match for match in job.result_json["matches"])
+    assert all("first_hit_notes" not in match for match in job.result_json["matches"])
     assert "600000" in snapshot.report_markdown
+
+
+async def test_screen_cancellation_marks_job_failed(factory):
+    class CancellingProvider(FakeMarketDataProvider):
+        async def get_bars(self, ticker, start, end, adjust="qfq"):
+            raise asyncio.CancelledError("timed out")
+
+    headers, version_id = await _strategy(factory)
+    del headers
+    async with factory() as session:
+        owner_id = (
+            await session.execute(
+                select(Strategy.owner_user_id)
+                .join(StrategyVersion, StrategyVersion.strategy_id == Strategy.id)
+                .where(StrategyVersion.id == uuid.UUID(version_id))
+            )
+        ).scalar_one()
+        job = Job(
+            owner_user_id=owner_id,
+            job_type="strategy_screen",
+            status="queued",
+            input_json={
+                "strategy_version_ids": [version_id],
+                "start": "2024-01-02",
+                "end": "2024-01-03",
+                "universe": "custom",
+                "tickers": ["600000"],
+            },
+            strategy_version_id=uuid.UUID(version_id),
+        )
+        session.add(job)
+        await session.commit()
+        job_id = job.id
+
+    registry.set_data_service(DataService(CancellingProvider(), None, None, "fake"))
+    with pytest.raises(asyncio.CancelledError):
+        await run_strategy_screen_job(job_id)
+
+    async with factory() as session:
+        failed = await session.get(Job, job_id)
+        assert failed.status == "failed"
+        assert "CancelledError" in failed.error_text
 
 
 async def test_screen_rejects_empty_custom_and_reversed_dates(client, factory):

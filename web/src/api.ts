@@ -5,6 +5,7 @@ export type Source = Record<string, unknown>
 export interface StrategyScreenMatch {
   ticker: string
   hit_dates: string[]
+  per_strategy?: Array<{ strategy_version_id: string; notes: unknown }>
 }
 
 export interface JobResultSummary {
@@ -13,10 +14,11 @@ export interface JobResultSummary {
   source_count?: number
   universe?: string | null
   universe_note?: string | null
+  sampled_tickers?: string[] | null
   matches?: StrategyScreenMatch[]
   match_count?: number
   scanned?: number | null
-  progress?: unknown
+  progress?: { done: number; total: number } | null
 }
 
 export interface JobStatus {

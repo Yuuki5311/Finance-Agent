@@ -1,3 +1,4 @@
+import pandas as pd
 import pytest
 
 from finance_agent.data.providers import baostock_market as bm
@@ -7,6 +8,7 @@ from finance_agent.strategies.universe import (
     CONNECT_SAMPLE_NOTE,
     normalize_tickers,
     sample_connect_universe,
+    to_market_ticker,
 )
 
 
@@ -29,6 +31,22 @@ def test_normalize_tickers_extracts_bare_codes_and_deduplicates():
     assert normalize_tickers(
         [" sh.600000 ", "600000.SH", "000001", "bad", "SZ.000001", "300750.SZ"]
     ) == ["600000", "000001", "300750"]
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("600000", "600000.SH"),
+        ("900901", "900901.SH"),
+        ("000001", "000001.SZ"),
+        ("200002", "200002.SZ"),
+        ("300750", "300750.SZ"),
+        ("430047", "430047.BJ"),
+        ("830799", "830799.BJ"),
+    ],
+)
+def test_to_market_ticker_maps_a_share_prefixes(code, expected):
+    assert to_market_ticker(code) == expected
 
 
 def test_connect_sample_note_and_size():
@@ -82,6 +100,23 @@ async def test_baostock_a_share_universe_filters_non_stock_inactive_and_st(monke
     assert calls["logout"] is True
 
 
-async def test_baostock_connect_universe_has_clear_error_when_api_unavailable():
-    with pytest.raises(RuntimeError, match="connect universe"):
-        await bm.BaoStockMarketProvider().list_connect_universe()
+async def test_baostock_connect_universe_falls_back_to_akshare(monkeypatch):
+    calls = {}
+
+    def stock_hsgt_stock_statistics_em(**kwargs):
+        calls.update(kwargs)
+        return pd.DataFrame(
+            {
+                "股票代码": ["600000", "000001", "600001", "000001"],
+                "股票简称": ["浦发银行", "平安银行", "*ST示例", "平安银行"],
+            }
+        )
+
+    monkeypatch.setattr(
+        bm.ak, "stock_hsgt_stock_statistics_em", stock_hsgt_stock_statistics_em
+    )
+
+    result = await bm.BaoStockMarketProvider().list_connect_universe()
+
+    assert result == ["600000", "000001"]
+    assert calls["symbol"] == "北向持股"

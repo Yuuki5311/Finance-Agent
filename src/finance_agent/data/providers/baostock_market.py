@@ -1,8 +1,9 @@
 import asyncio
 import re
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
+import akshare as ak
 import baostock as bs
 
 from finance_agent.data.types import Bar, BarsResult, DataMeta
@@ -11,7 +12,6 @@ from finance_agent.data.types import Bar, BarsResult, DataMeta
 _ADJUST_FLAGS = {"hfq": "1", "qfq": "2", "none": "3"}
 _BS_LOCK = threading.Lock()
 _FIELDS = "date,open,high,low,close,volume,amount"
-_CONNECT_QUERY_NAMES = ("query_sh_connect_stocks", "query_sz_connect_stocks")
 
 
 def to_baostock_code(ticker: str) -> str:
@@ -57,43 +57,34 @@ def _fetch_a_share_universe_sync(exclude_st: bool) -> list[str]:
             bs.logout()
 
 
-def _connect_code(row: list[str]) -> str | None:
-    for value in row:
-        match = re.fullmatch(r"(?:sh|sz)\.(\d{6})", value.strip().lower())
-        if match is not None:
-            return match.group(1)
-    return None
-
-
 def _fetch_connect_universe_sync(exclude_st: bool) -> list[str]:
-    query_functions = [getattr(bs, name, None) for name in _CONNECT_QUERY_NAMES]
-    if not all(callable(query) for query in query_functions):
-        raise RuntimeError(
-            "baostock connect universe APIs are unavailable in this baostock version"
-        )
-
-    with _BS_LOCK:
-        login = bs.login()
-        if login.error_code != "0":
-            raise RuntimeError(f"baostock login failed: {login.error_msg}")
-        try:
-            codes: list[str] = []
-            seen: set[str] = set()
-            for query in query_functions:
-                rows = _query_rows(query(), "connect universe")
-                for row in rows:
-                    code = _connect_code(row)
-                    is_st = any("ST" in value.upper() for value in row)
-                    if (
-                        code is not None
-                        and code not in seen
-                        and (not exclude_st or not is_st)
-                    ):
-                        seen.add(code)
-                        codes.append(code)
-            return codes
-        finally:
-            bs.logout()
+    # BaoStock 0.8.x does not expose Connect constituent APIs. AkShare is
+    # already a production dependency and its northbound holdings endpoint
+    # supplies the union of Shanghai and Shenzhen Connect stocks.
+    end = datetime.now(UTC)
+    frame = ak.stock_hsgt_stock_statistics_em(
+        symbol="北向持股",
+        start_date=(end - timedelta(days=7)).strftime("%Y%m%d"),
+        end_date=end.strftime("%Y%m%d"),
+    )
+    code_column = "股票代码" if "股票代码" in frame.columns else "代码"
+    name_column = "股票简称" if "股票简称" in frame.columns else "名称"
+    codes: list[str] = []
+    seen: set[str] = set()
+    for raw_code, raw_name in zip(frame[code_column], frame[name_column], strict=True):
+        code = str(raw_code).strip().zfill(6)
+        name = str(raw_name).upper()
+        if (
+            re.fullmatch(r"\d{6}", code)
+            and code[0] in "023689"
+            and code not in seen
+            and (not exclude_st or "ST" not in name)
+        ):
+            seen.add(code)
+            codes.append(code)
+    if not codes:
+        raise RuntimeError("AkShare Connect universe query returned no stocks")
+    return codes
 
 
 def _fetch_bars_sync(ticker: str, start: str, end: str, adjust: str) -> list[Bar]:

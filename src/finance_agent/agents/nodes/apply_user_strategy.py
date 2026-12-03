@@ -37,6 +37,14 @@ def _bars_cite_index(sources: list[dict]) -> int | None:
     return None
 
 
+def _insert_fit_before_disclaimer(report: str, fit_markdown: str) -> str:
+    marker = "_All figures are taken directly"
+    if marker not in report:
+        return report.rstrip() + "\n\n" + fit_markdown + "\n"
+    head, tail = report.split(marker, 1)
+    return head.rstrip() + "\n\n" + fit_markdown + "\n\n" + marker + tail
+
+
 async def apply_user_strategy(state: SingleStockState) -> dict:
     job_id = UUID(state["job_id"])
     report = state.get("report_markdown") or ""
@@ -124,13 +132,7 @@ async def apply_user_strategy(state: SingleStockState) -> dict:
             bars_cite = f"[{cite_idx}]"
 
     fit_md = format_multi_fit_markdown(strategy_fit, bars_cite=bars_cite or "")
-    # Insert before trailing disclaimer if present
-    marker = "_All figures are taken directly"
-    if marker in report:
-        head, tail = report.split(marker, 1)
-        report = head.rstrip() + "\n\n" + fit_md + "\n\n" + "_" + marker + tail
-    else:
-        report = report.rstrip() + "\n\n" + fit_md + "\n"
+    report = _insert_fit_before_disclaimer(report, fit_md)
 
     return {
         "strategy_fit": strategy_fit,

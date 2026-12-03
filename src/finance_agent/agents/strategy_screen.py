@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from datetime import date, timedelta
 from uuid import UUID
@@ -15,6 +16,7 @@ from finance_agent.strategies.universe import (
     CONNECT_SAMPLE_NOTE,
     normalize_tickers,
     sample_connect_universe,
+    to_market_ticker,
 )
 from finance_agent.tools.registry import get_data_service
 
@@ -40,7 +42,7 @@ async def _save_progress(job_id: UUID, result: dict) -> None:
             await session.commit()
 
 
-async def _fail_job(job_id: UUID, exc: Exception) -> None:
+async def _fail_job(job_id: UUID, exc: BaseException) -> None:
     async with db_session.async_session_factory() as session:
         job = await session.get(Job, job_id)
         if job is not None:
@@ -128,27 +130,44 @@ async def run_strategy_screen_job(job_id: UUID) -> None:
         result = {
             "universe": universe,
             "universe_note": universe_note,
-            "tickers": tickers,
+            "sampled_tickers": tickers,
             "matches": [],
             "errors": [],
             "scanned": 0,
-            "progress": {"completed": 0, "total": len(tickers)},
+            "progress": {"done": 0, "total": len(tickers)},
         }
 
         for index, ticker in enumerate(tickers, start=1):
             try:
-                bars_result = await service.get_bars(ticker, fetch_start, end)
+                bars_result = await service.get_bars(
+                    to_market_ticker(ticker), fetch_start, end
+                )
                 bars = [
                     bar.model_dump() if hasattr(bar, "model_dump") else dict(bar)
                     for bar in bars_result.bars
                 ]
                 scan = scan_strategies_in_range(rules_by_id, bars, start, end)
                 if scan["hit_dates"]:
+                    per_strategy = [
+                        {
+                            "strategy_version_id": strategy_id,
+                            "notes": [
+                                {
+                                    key: value
+                                    for key, value in note.items()
+                                    if key != "strategy_id"
+                                }
+                                for note in scan["first_hit_notes"]
+                                if note["strategy_id"] == strategy_id
+                            ],
+                        }
+                        for strategy_id in rules_by_id
+                    ]
                     result["matches"].append(
                         {
                             "ticker": ticker,
                             "hit_dates": scan["hit_dates"],
-                            "first_hit_notes": scan["first_hit_notes"],
+                            "per_strategy": per_strategy,
                         }
                     )
             except Exception as exc:
@@ -157,7 +176,7 @@ async def run_strategy_screen_job(job_id: UUID) -> None:
                     {"ticker": ticker, "error": f"{type(exc).__name__}: {exc}"}
                 )
             result["scanned"] = index
-            result["progress"] = {"completed": index, "total": len(tickers)}
+            result["progress"] = {"done": index, "total": len(tickers)}
             if index % _PROGRESS_COMMIT_INTERVAL == 0:
                 await _save_progress(job_id, result)
 
@@ -176,6 +195,8 @@ async def run_strategy_screen_job(job_id: UUID) -> None:
                 )
             )
             await session.commit()
-    except Exception as exc:
+    except BaseException as exc:
         logger.exception("Strategy-screen job %s failed", job_id)
-        await _fail_job(job_id, exc)
+        await asyncio.shield(_fail_job(job_id, exc))
+        if not isinstance(exc, Exception):
+            raise
