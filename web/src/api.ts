@@ -70,13 +70,13 @@ export async function register(email: string, password: string): Promise<void> {
   await request('/auth/register', { method: 'POST', body: JSON.stringify({ email, password }) })
 }
 
-export async function createJob(
+export async function createSingleStockJob(
   token: string,
   query: string,
-  strategyVersionId?: string | null,
+  strategyVersionIds?: string[],
 ): Promise<string> {
   const body: Record<string, unknown> = { query }
-  if (strategyVersionId) body.strategy_version_id = strategyVersionId
+  if (strategyVersionIds) body.strategy_version_ids = strategyVersionIds
   const data = await request<{ job_id: string }>(
     '/jobs/single-stock',
     { method: 'POST', body: JSON.stringify(body) },
@@ -95,6 +95,66 @@ export function getReport(token: string, jobId: string): Promise<Report> {
 
 export function listStrategies(token: string): Promise<StrategyListItem[]> {
   return request<StrategyListItem[]>('/strategies', {}, token)
+}
+
+export function patchStrategy(
+  token: string,
+  strategyId: string,
+  patch: { name?: string; description?: string },
+): Promise<StrategyListItem> {
+  return request<StrategyListItem>(
+    `/strategies/${strategyId}`,
+    { method: 'PATCH', body: JSON.stringify(patch) },
+    token,
+  )
+}
+
+export function deleteStrategy(token: string, strategyId: string): Promise<void> {
+  return request<void>(`/strategies/${strategyId}`, { method: 'DELETE' }, token)
+}
+
+export function createStrategyVersion(
+  token: string,
+  strategyId: string,
+  rulesJson: Record<string, unknown>,
+  changelog?: string,
+): Promise<StrategyVersion> {
+  return request<StrategyVersion>(
+    `/strategies/${strategyId}/versions`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ rules_json: rulesJson, changelog: changelog || null }),
+    },
+    token,
+  )
+}
+
+export interface StrategyScreenJobInput {
+  strategyVersionIds: string[]
+  start: string
+  end: string
+  universe?: 'connect_sample' | 'custom' | 'all_a'
+  tickers?: string[]
+  sampleSize?: number
+}
+
+export async function createStrategyScreenJob(token: string, input: StrategyScreenJobInput): Promise<string> {
+  const data = await request<{ job_id: string }>(
+    '/jobs/strategy-screen',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        strategy_version_ids: input.strategyVersionIds,
+        start: input.start,
+        end: input.end,
+        universe: input.universe,
+        tickers: input.tickers,
+        sample_size: input.sampleSize,
+      }),
+    },
+    token,
+  )
+  return data.job_id
 }
 
 export function draftStrategy(token: string, text: string, name?: string): Promise<StrategyDraft> {
