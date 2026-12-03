@@ -1,4 +1,5 @@
 import asyncio
+import re
 import threading
 from datetime import UTC, datetime
 
@@ -10,6 +11,7 @@ from finance_agent.data.types import Bar, BarsResult, DataMeta
 _ADJUST_FLAGS = {"hfq": "1", "qfq": "2", "none": "3"}
 _BS_LOCK = threading.Lock()
 _FIELDS = "date,open,high,low,close,volume,amount"
+_CONNECT_QUERY_NAMES = ("query_sh_connect_stocks", "query_sz_connect_stocks")
 
 
 def to_baostock_code(ticker: str) -> str:
@@ -25,6 +27,73 @@ def to_baostock_code(ticker: str) -> str:
 
 def _to_float(value: str) -> float | None:
     return float(value) if value not in ("", None) else None
+
+
+def _query_rows(result: object, label: str) -> list[list[str]]:
+    if result.error_code != "0":
+        raise RuntimeError(f"baostock {label} query failed: {result.error_msg}")
+    rows: list[list[str]] = []
+    while result.next():
+        rows.append(result.get_row_data())
+    return rows
+
+
+def _fetch_a_share_universe_sync(exclude_st: bool) -> list[str]:
+    with _BS_LOCK:
+        login = bs.login()
+        if login.error_code != "0":
+            raise RuntimeError(f"baostock login failed: {login.error_msg}")
+        try:
+            rows = _query_rows(bs.query_stock_basic(), "A-share universe")
+            return [
+                code.split(".", 1)[1]
+                for code, name, _ipo, _out, security_type, status in rows
+                if security_type == "1"
+                and status == "1"
+                and code.startswith(("sh.", "sz.", "bj."))
+                and (not exclude_st or "ST" not in name.upper())
+            ]
+        finally:
+            bs.logout()
+
+
+def _connect_code(row: list[str]) -> str | None:
+    for value in row:
+        match = re.fullmatch(r"(?:sh|sz)\.(\d{6})", value.strip().lower())
+        if match is not None:
+            return match.group(1)
+    return None
+
+
+def _fetch_connect_universe_sync(exclude_st: bool) -> list[str]:
+    query_functions = [getattr(bs, name, None) for name in _CONNECT_QUERY_NAMES]
+    if not all(callable(query) for query in query_functions):
+        raise RuntimeError(
+            "baostock connect universe APIs are unavailable in this baostock version"
+        )
+
+    with _BS_LOCK:
+        login = bs.login()
+        if login.error_code != "0":
+            raise RuntimeError(f"baostock login failed: {login.error_msg}")
+        try:
+            codes: list[str] = []
+            seen: set[str] = set()
+            for query in query_functions:
+                rows = _query_rows(query(), "connect universe")
+                for row in rows:
+                    code = _connect_code(row)
+                    is_st = any("ST" in value.upper() for value in row)
+                    if (
+                        code is not None
+                        and code not in seen
+                        and (not exclude_st or not is_st)
+                    ):
+                        seen.add(code)
+                        codes.append(code)
+            return codes
+        finally:
+            bs.logout()
 
 
 def _fetch_bars_sync(ticker: str, start: str, end: str, adjust: str) -> list[Bar]:
@@ -89,3 +158,9 @@ class BaoStockMarketProvider:
                 pit_compliant=False,
             ),
         )
+
+    async def list_a_share_universe(self, *, exclude_st: bool = True) -> list[str]:
+        return await asyncio.to_thread(_fetch_a_share_universe_sync, exclude_st)
+
+    async def list_connect_universe(self, *, exclude_st: bool = True) -> list[str]:
+        return await asyncio.to_thread(_fetch_connect_universe_sync, exclude_st)

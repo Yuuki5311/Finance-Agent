@@ -39,6 +39,12 @@ class DataService:
         await self._cache.set(key, result)
         return result
 
+    async def list_a_share_universe(self, *, exclude_st: bool = True) -> list[str]:
+        return await self._market.list_a_share_universe(exclude_st=exclude_st)
+
+    async def list_connect_universe(self, *, exclude_st: bool = True) -> list[str]:
+        return await self._market.list_connect_universe(exclude_st=exclude_st)
+
     async def get_fundamentals(self, ticker: str, as_of: str) -> FundamentalsResult:
         if self._fundamentals is None:
             raise RuntimeError("Fundamentals provider is not configured")

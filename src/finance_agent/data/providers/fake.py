@@ -23,6 +23,11 @@ _FAKE_BARS = (
     ),
 )
 
+_FAKE_CONNECT = [f"{600000 + i:06d}" for i in range(80)] + [
+    f"{1 + i:06d}" for i in range(80)
+]
+_FAKE_A_SHARE = _FAKE_CONNECT + [f"{300000 + i:06d}" for i in range(40)]
+
 
 class FakeMarketDataProvider:
     async def get_bars(self, ticker: str, start: str, end: str, adjust: str = "qfq") -> BarsResult:
@@ -36,3 +41,9 @@ class FakeMarketDataProvider:
                 fetched_at=datetime.now(UTC).isoformat(),
             ),
         )
+
+    async def list_connect_universe(self, *, exclude_st: bool = True) -> list[str]:
+        return list(_FAKE_CONNECT)
+
+    async def list_a_share_universe(self, *, exclude_st: bool = True) -> list[str]:
+        return list(_FAKE_A_SHARE)
