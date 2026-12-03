@@ -5,8 +5,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from finance_agent.config import Settings, get_settings
-from finance_agent.data.service import build_data_service
+from finance_agent.config import get_settings
+from finance_agent.data.providers.fake import FakeMarketDataProvider
+from finance_agent.data.service import DataService
 from finance_agent.data.types import DataMeta, FundamentalsResult
 from finance_agent.db.models import Job, ToolCallLog, User
 from finance_agent.tools import audit, registry
@@ -28,12 +29,19 @@ async def test_tools_persist_tool_call_logs(monkeypatch):
     engine = create_async_engine(get_settings().database_url, poolclass=NullPool)
     async_session_factory = async_sessionmaker(engine, expire_on_commit=False)
     monkeypatch.setattr(audit, "async_session_factory", async_session_factory)
-    service = build_data_service(Settings(
-            data_provider_market="fake",
-            data_provider_fundamentals="none",
-            data_provider_announcements="none",
-        ))
-    registry.set_data_service(service)
+    service_no_fundamentals = DataService(
+        market=FakeMarketDataProvider(),
+        fundamentals=None,
+        announcements=None,
+        market_provider_name="fake",
+    )
+    service_with_fundamentals = DataService(
+        market=FakeMarketDataProvider(),
+        fundamentals=_StubFundamentals(),
+        announcements=None,
+        market_provider_name="fake",
+    )
+    registry.set_data_service(service_no_fundamentals)
     try:
         async with async_session_factory() as s:
             user = User(email=f"{uuid.uuid4().hex}@example.com", password_hash="x")
@@ -44,17 +52,17 @@ async def test_tools_persist_tool_call_logs(monkeypatch):
             await s.commit()
             job_id = job.id
 
-        out = await get_bars_tool(job_id, "600000", "2024-01-01", "2024-01-31")
+        out = await get_bars_tool(job_id, "600000.SH", "2024-01-01", "2024-01-31")
         assert set(out) == {"tool_call_id", "data", "meta"}
         assert len(out["data"]) == 2
         assert out["meta"]["source"] == "fake"
 
-        # fundamentals unavailable on fake path -> raises, no log written
-        with pytest.raises(RuntimeError):
-            await get_fundamentals_tool(job_id, "600000", "2024-01-31")
+        # fundamentals unavailable -> raises, but the failure is still logged
+        with pytest.raises(RuntimeError, match="Fundamentals provider is not configured"):
+            await get_fundamentals_tool(job_id, "600000.SH", "2024-01-31")
 
-        service._fundamentals = _StubFundamentals()
-        fout = await get_fundamentals_tool(job_id, "600000", "2024-01-31")
+        registry.set_data_service(service_with_fundamentals)
+        fout = await get_fundamentals_tool(job_id, "600000.SH", "2024-01-31")
         assert fout["data"] == {"pe": 12.5}
 
         async with async_session_factory() as s:
@@ -64,13 +72,22 @@ async def test_tools_persist_tool_call_logs(monkeypatch):
                 .all()
             )
         by_id = {str(r.id): r for r in rows}
-        assert len(rows) == 2
+        assert len(rows) == 3
         row = by_id[out["tool_call_id"]]
         assert row.tool_name == "get_bars"
-        assert row.args_json["ticker"] == "600000"
+        assert row.args_json["ticker"] == "600000.SH"
         assert row.result_meta_json["source"] == "fake"
         assert row.result_preview
         assert by_id[fout["tool_call_id"]].tool_name == "get_fundamentals"
+
+        failed = [r for r in rows if r.tool_name == "get_fundamentals" and r.id != uuid.UUID(fout["tool_call_id"])]
+        assert len(failed) == 1
+        assert failed[0].args_json["ticker"] == "600000.SH"
+        assert failed[0].result_meta_json["error"] == {
+            "type": "RuntimeError",
+            "message": "Fundamentals provider is not configured",
+        }
+        assert failed[0].result_preview == ""
     finally:
         registry.set_data_service(None)
         await engine.dispose()

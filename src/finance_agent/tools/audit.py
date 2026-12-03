@@ -27,22 +27,30 @@ async def audited_tool_call(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
 ) -> dict[str, Any]:
     """Run `fn` (returns (data, meta)), persist a ToolCallLog, return the audited payload."""
-    data, meta = await fn()
+    factory = session_factory or async_session_factory
+    log_id = uuid.uuid4()
+
+    async def _persist(result_meta: dict[str, Any], preview: str) -> None:
+        async with factory() as session:
+            session.add(
+                ToolCallLog(
+                    id=log_id,
+                    job_id=job_id,
+                    tool_name=tool_name,
+                    args_json=args,
+                    result_meta_json=result_meta,
+                    result_preview=preview,
+                )
+            )
+            await session.commit()
+
+    try:
+        data, meta = await fn()
+    except Exception as exc:
+        await _persist({"error": {"type": type(exc).__name__, "message": str(exc)}}, "")
+        raise
     data = _jsonable(data)
     meta = _jsonable(meta)
     preview = json.dumps(data, ensure_ascii=False, default=str)[:PREVIEW_MAX_CHARS]
-    log_id = uuid.uuid4()
-    factory = session_factory or async_session_factory
-    async with factory() as session:
-        session.add(
-            ToolCallLog(
-                id=log_id,
-                job_id=job_id,
-                tool_name=tool_name,
-                args_json=args,
-                result_meta_json=meta,
-                result_preview=preview,
-            )
-        )
-        await session.commit()
+    await _persist(meta, preview)
     return {"tool_call_id": str(log_id), "data": data, "meta": meta}
