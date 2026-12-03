@@ -48,12 +48,14 @@ async def apply_user_strategy(state: SingleStockState) -> dict:
         if job is None:
             return {"strategy_fit": None}
         input_json = job.input_json or {}
-        raw_ids = input_json.get("strategy_version_ids")
-        strategy_version_ids = (
-            [str(version_id) for version_id in raw_ids]
-            if raw_ids
-            else ([str(job.strategy_version_id)] if job.strategy_version_id else [])
-        )
+        if "strategy_version_ids" in input_json:
+            strategy_version_ids = [
+                str(version_id) for version_id in (input_json["strategy_version_ids"] or [])
+            ]
+        else:
+            strategy_version_ids = (
+                [str(job.strategy_version_id)] if job.strategy_version_id else []
+            )
         if not strategy_version_ids:
             return {"strategy_fit": None}
 

@@ -7,6 +7,7 @@ from sqlalchemy.pool import NullPool
 
 from finance_agent.agents.nodes import fetch_and_report as far
 from finance_agent.agents.nodes import parse_intent as pi
+from finance_agent.agents.nodes.apply_user_strategy import apply_user_strategy
 from finance_agent.agents.single_stock_graph import (
     build_single_stock_graph,
     run_single_stock_job,
@@ -15,7 +16,14 @@ from finance_agent.config import get_settings
 from finance_agent.data.providers.fake import FakeMarketDataProvider
 from finance_agent.data.service import DataService
 from finance_agent.db import session as db_session
-from finance_agent.db.models import Job, RunSnapshot, ToolCallLog, User
+from finance_agent.db.models import (
+    Job,
+    RunSnapshot,
+    Strategy,
+    StrategyVersion,
+    ToolCallLog,
+    User,
+)
 from finance_agent.tools import audit, registry
 
 
@@ -102,6 +110,48 @@ async def test_job_fails_without_ticker(factory, monkeypatch):
     assert job.status == "failed"
     assert "ticker" in job.error_text
     assert snap is None
+
+
+async def test_empty_strategy_version_ids_skips_legacy_strategy_fit(factory):
+    async with factory() as s:
+        user = User(email=f"{uuid.uuid4().hex}@example.com", password_hash="x")
+        s.add(user)
+        await s.flush()
+        strategy = Strategy(owner_user_id=user.id, name="legacy-only")
+        s.add(strategy)
+        await s.flush()
+        version = StrategyVersion(
+            strategy_id=strategy.id,
+            version=1,
+            rules_json={
+                "schema_version": 1,
+                "entry": [{"id": "always-entry", "when": "always", "params": {}}],
+            },
+            created_by=user.id,
+        )
+        s.add(version)
+        await s.flush()
+        job = Job(
+            owner_user_id=user.id,
+            job_type="single_stock_analysis",
+            input_json={"query": "分析 600000.SH", "strategy_version_ids": []},
+            strategy_version_id=version.id,
+        )
+        s.add(job)
+        await s.commit()
+
+    result = await apply_user_strategy(
+        {
+            "job_id": str(job.id),
+            "ticker": "600000.SH",
+            "as_of": "2024-01-31",
+            "report_markdown": "# Report",
+            "sources": [],
+            "tool_payloads": [],
+        }
+    )
+
+    assert result == {"strategy_fit": None}
 
 
 def test_build_graph_compiles():
