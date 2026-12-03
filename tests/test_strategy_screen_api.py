@@ -111,6 +111,28 @@ async def test_screen_default_connect_sample_has_note(client, factory):
     assert report.json()["report_markdown"].startswith("未指定股票池")
 
 
+async def test_screen_empty_universe_uses_connect_sample_with_note(client, factory):
+    headers, version_id = await _strategy(factory)
+    response = await client.post(
+        "/jobs/strategy-screen",
+        headers=headers,
+        json={
+            "strategy_version_ids": [version_id],
+            "start": "2024-01-02",
+            "end": "2024-01-03",
+            "universe": "",
+            "sample_size": 3,
+        },
+    )
+
+    assert response.status_code == 202, response.text
+    job_id = response.json()["job_id"]
+    job = (await client.get(f"/jobs/{job_id}", headers=headers)).json()
+    assert job["status"] == "succeeded", job
+    assert job["result_summary"]["universe"] == "connect_sample"
+    assert "随机抽取" in job["result_summary"]["universe_note"]
+
+
 async def test_screen_custom_normalizes_tickers_and_returns_matches(client, factory):
     headers, version_id = await _strategy(factory)
     response = await client.post(

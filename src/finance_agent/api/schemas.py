@@ -2,7 +2,7 @@ from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class RegisterRequest(BaseModel):
@@ -39,6 +39,11 @@ class StrategyScreenJobRequest(BaseModel):
     universe: Literal["connect_sample", "custom", "all_a"] | None = None
     tickers: list[str] | None = None
     sample_size: int = Field(default=100, ge=1, le=500)
+
+    @field_validator("universe", mode="before")
+    @classmethod
+    def normalize_empty_universe(cls, value):
+        return None if value == "" else value
 
     @model_validator(mode="after")
     def validate_date_range(self):
