@@ -195,8 +195,16 @@ def evaluate_strategy_fit(rules: StrategyRules, bars: list[dict]) -> dict[str, A
     }
 
 
-def format_fit_markdown(fit: dict[str, Any], *, bars_cite: str) -> str:
-    lines = ["## 策略契合度", ""]
+def format_fit_markdown(
+    fit: dict[str, Any],
+    *,
+    bars_cite: str,
+    heading_level: int = 2,
+    title: str = "策略契合度",
+) -> str:
+    heading = "#" * heading_level
+    subsection = "#" * (heading_level + 1)
+    lines = [f"{heading} {title}", ""]
     score = fit.get("score")
     if score is None:
         lines.append(f"- 可评分条款不足（数据不足或仅有风控文档）。价格依据 {bars_cite}")
@@ -205,7 +213,7 @@ def format_fit_markdown(fit: dict[str, Any], *, bars_cite: str) -> str:
     lines.append("")
 
     def _section(title: str, items: list[dict]) -> None:
-        lines.append(f"### {title}")
+        lines.append(f"{subsection} {title}")
         if not items:
             lines.append("- （无）")
         else:
@@ -221,7 +229,7 @@ def format_fit_markdown(fit: dict[str, Any], *, bars_cite: str) -> str:
     _section("无法判定", fit.get("unknown") or [])
 
     risk = fit.get("risk_documented") or []
-    lines.append("### 风控约束（文档化，本轮不自动下单）")
+    lines.append(f"{subsection} 风控约束（文档化，本轮不自动下单）")
     if risk:
         for r in risk:
             lines.append(f"- {r}")
@@ -231,7 +239,7 @@ def format_fit_markdown(fit: dict[str, Any], *, bars_cite: str) -> str:
 
     unparsed = fit.get("unparsed_clauses") or []
     if unparsed:
-        lines.append("### 未结构化条款（不参与打分）")
+        lines.append(f"{subsection} 未结构化条款（不参与打分）")
         for u in unparsed:
             lines.append(f"- {u}")
         lines.append("")
@@ -240,3 +248,29 @@ def format_fit_markdown(fit: dict[str, Any], *, bars_cite: str) -> str:
         "_本 MVP 仅输出契合度评估；`reserved.target_action` / `target_weight` 预留，不生成买卖指令。_"
     )
     return "\n".join(lines)
+
+
+def format_multi_fit_markdown(strategy_fit: dict[str, Any], *, bars_cite: str) -> str:
+    and_ok = bool(strategy_fit.get("and_ok"))
+    lines = [
+        "## 多策略 AND 策略契合度",
+        "",
+        f"- AND 条件（所有策略入场条款均通过）: **{'通过' if and_ok else '未通过'}**",
+        "",
+    ]
+    for item in strategy_fit.get("strategies") or []:
+        version_id = item["strategy_version_id"]
+        version_num = item.get("strategy_version")
+        title = f"策略版本 `{version_id}`"
+        if version_num is not None:
+            title += f" (v{version_num})"
+        lines.append(
+            format_fit_markdown(
+                item["fit"],
+                bars_cite=bars_cite,
+                heading_level=3,
+                title=title,
+            )
+        )
+        lines.append("")
+    return "\n".join(lines).rstrip()

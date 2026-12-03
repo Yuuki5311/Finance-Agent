@@ -146,6 +146,49 @@ async def test_job_with_strategy_fit_section(client, factory):
     assert "reserved" not in md.lower() or "不生成买卖指令" in md
 
 
+async def test_job_with_multiple_strategies_reports_and_fit(client, factory):
+    h = await _headers(factory)
+    auth = {"Authorization": h["Authorization"]}
+    rules = [
+        {
+            "schema_version": 1,
+            "entry": [{"id": "always-entry", "when": "always", "params": {}}],
+        },
+        {
+            "schema_version": 1,
+            "entry": [{"id": "ma-entry", "when": "close_below_ma", "params": {"window": 2}}],
+        },
+    ]
+    version_ids = []
+    for index, rules_json in enumerate(rules):
+        created = await client.post(
+            "/strategies",
+            headers=auth,
+            json={"name": f"multi-fit-{index}", "rules_json": rules_json},
+        )
+        assert created.status_code == 201
+        version_ids.append(created.json()["latest_version_id"])
+
+    response = await client.post(
+        "/jobs/single-stock",
+        headers=auth,
+        json={"query": "分析 600000.SH", "strategy_version_ids": version_ids},
+    )
+    assert response.status_code == 202
+    job_id = response.json()["job_id"]
+
+    job = await client.get(f"/jobs/{job_id}", headers=auth)
+    assert job.status_code == 200
+    assert job.json()["status"] == "succeeded"
+    assert job.json()["input"]["strategy_version_ids"] == version_ids
+
+    report = await client.get(f"/jobs/{job_id}/report", headers=auth)
+    assert report.status_code == 200
+    markdown = report.json()["report_markdown"]
+    assert all(version_id in markdown for version_id in version_ids)
+    assert "AND 条件（所有策略入场条款均通过）: **未通过**" in markdown
+
+
 async def test_cannot_bind_others_strategy(client, factory):
     h1 = await _headers(factory)
     h2 = await _headers(factory)

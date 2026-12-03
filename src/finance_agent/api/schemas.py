@@ -27,6 +27,7 @@ class TokenResponse(BaseModel):
 
 class SingleStockJobRequest(BaseModel):
     query: str = Field(min_length=1, max_length=2000)
+    strategy_version_ids: list[UUID] | None = None
     strategy_version_id: UUID | None = None
 
 

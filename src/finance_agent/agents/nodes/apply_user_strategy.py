@@ -10,7 +10,11 @@ from finance_agent.agents.state import SingleStockState
 from finance_agent.db import session as db_session
 from finance_agent.db.models import Job, StrategyVersion
 from finance_agent.strategies.dsl import StrategyRules
-from finance_agent.strategies.evaluate import evaluate_strategy_fit, format_fit_markdown
+from finance_agent.strategies.evaluate import (
+    entries_passed,
+    evaluate_strategy_fit,
+    format_multi_fit_markdown,
+)
 from finance_agent.tools.market_tools import get_bars_tool
 
 logger = logging.getLogger(__name__)
@@ -41,20 +45,36 @@ async def apply_user_strategy(state: SingleStockState) -> dict:
 
     async with db_session.async_session_factory() as session:
         job = await session.get(Job, job_id)
-        if job is None or job.strategy_version_id is None:
+        if job is None:
             return {"strategy_fit": None}
-        ver = await session.get(StrategyVersion, job.strategy_version_id)
-        if ver is None:
-            logger.warning("strategy_version %s missing for job %s", job.strategy_version_id, job_id)
+        input_json = job.input_json or {}
+        raw_ids = input_json.get("strategy_version_ids")
+        strategy_version_ids = (
+            [str(version_id) for version_id in raw_ids]
+            if raw_ids
+            else ([str(job.strategy_version_id)] if job.strategy_version_id else [])
+        )
+        if not strategy_version_ids:
             return {"strategy_fit": None}
-        rules = StrategyRules.model_validate(ver.rules_json)
-        strategy_version_id = str(ver.id)
-        version_num = ver.version
+
+        strategies: list[tuple[str, int, StrategyRules]] = []
+        for version_id in strategy_version_ids:
+            ver = await session.get(StrategyVersion, UUID(version_id))
+            if ver is None:
+                logger.warning("strategy_version %s missing for job %s", version_id, job_id)
+                return {"strategy_fit": None}
+            strategies.append(
+                (str(ver.id), ver.version, StrategyRules.model_validate(ver.rules_json))
+            )
 
     bars = _bars_from_payloads(payloads)
     need = max(
         [20]
-        + [int(c.params.get("window", 20)) for c in rules.entry + rules.exit],
+        + [
+            int(clause.params.get("window", 20))
+            for _, _, rules in strategies
+            for clause in rules.entry + rules.exit
+        ],
         default=20,
     )
     if len(bars) < need + 5:
@@ -66,9 +86,21 @@ async def apply_user_strategy(state: SingleStockState) -> dict:
         # fit markdown will still point at existing bars source when present.
         payloads = payloads + [{"tool": "get_bars", "args": {"start": start, "end": as_of}, **bars_payload}]
 
-    fit = evaluate_strategy_fit(rules, bars)
-    fit["strategy_version_id"] = strategy_version_id
-    fit["strategy_version"] = version_num
+    fits = []
+    for strategy_version_id, version_num, rules in strategies:
+        entry_and_ok, _ = entries_passed(rules, bars)
+        fits.append(
+            {
+                "strategy_version_id": strategy_version_id,
+                "strategy_version": version_num,
+                "entry_and_ok": entry_and_ok,
+                "fit": evaluate_strategy_fit(rules, bars),
+            }
+        )
+    strategy_fit = {
+        "strategies": fits,
+        "and_ok": all(item["entry_and_ok"] for item in fits),
+    }
 
     cite_idx = _bars_cite_index(sources)
     bars_cite = f"[{cite_idx}]" if cite_idx is not None else ""
@@ -89,7 +121,7 @@ async def apply_user_strategy(state: SingleStockState) -> dict:
             )
             bars_cite = f"[{cite_idx}]"
 
-    fit_md = format_fit_markdown(fit, bars_cite=bars_cite or "")
+    fit_md = format_multi_fit_markdown(strategy_fit, bars_cite=bars_cite or "")
     # Insert before trailing disclaimer if present
     marker = "_All figures are taken directly"
     if marker in report:
@@ -99,7 +131,7 @@ async def apply_user_strategy(state: SingleStockState) -> dict:
         report = report.rstrip() + "\n\n" + fit_md + "\n"
 
     return {
-        "strategy_fit": fit,
+        "strategy_fit": strategy_fit,
         "report_markdown": report,
         "sources": sources,
         "tool_payloads": payloads,

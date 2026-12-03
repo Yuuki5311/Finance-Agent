@@ -25,6 +25,14 @@ router = APIRouter(prefix="/jobs", tags=["jobs"])
 Enqueue = Callable[[str], Awaitable[None]]
 
 
+def normalize_strategy_version_ids(
+    ids: list[UUID] | None, single: UUID | None
+) -> list[UUID]:
+    if ids is not None:
+        return list(ids)
+    return [single] if single is not None else []
+
+
 async def get_enqueue() -> Enqueue:
     """Dependency returning a coroutine that enqueues `run_job` in ARQ.
 
@@ -69,18 +77,20 @@ async def create_single_stock_job(
     session: AsyncSession = Depends(get_session),
     enqueue: Enqueue = Depends(get_enqueue),
 ):
-    strategy_version_id = body.strategy_version_id
-    if strategy_version_id is not None:
-        await _authorized_strategy_version(strategy_version_id, user, session)
+    strategy_version_ids = normalize_strategy_version_ids(
+        body.strategy_version_ids, body.strategy_version_id
+    )
+    for version_id in strategy_version_ids:
+        await _authorized_strategy_version(version_id, user, session)
     job = Job(
         owner_user_id=user.id,
         job_type="single_stock_analysis",
         status="queued",
         input_json={
             "query": body.query,
-            "strategy_version_id": str(strategy_version_id) if strategy_version_id else None,
+            "strategy_version_ids": [str(version_id) for version_id in strategy_version_ids],
         },
-        strategy_version_id=strategy_version_id,
+        strategy_version_id=strategy_version_ids[0] if strategy_version_ids else None,
     )
     session.add(job)
     await session.commit()
