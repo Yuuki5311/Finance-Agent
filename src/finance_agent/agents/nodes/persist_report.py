@@ -22,11 +22,14 @@ async def persist_report(state: SingleStockState) -> dict:
         job = (await session.execute(select(Job).where(Job.id == job_id))).scalar_one()
         job.status = "succeeded"
         job.error_text = None
+        fit = state.get("strategy_fit")
         job.result_json = {
             "ticker": state["ticker"],
             "as_of": state["as_of"],
             "report_markdown": state["report_markdown"],
             "sources": state["sources"],
+            "strategy_version_id": (fit or {}).get("strategy_version_id") if fit else None,
+            "strategy_fit": fit,
         }
         await session.commit()
     return {}

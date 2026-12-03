@@ -16,6 +16,29 @@ export interface Report {
   sources: Source[]
 }
 
+export interface StrategyVersion {
+  id: string
+  strategy_id: string
+  version: number
+  rules_json: Record<string, unknown>
+  changelog: string
+  created_at: string
+}
+
+export interface StrategyListItem {
+  id: string
+  name: string
+  description: string
+  visibility: string
+  created_at: string
+  latest_version: StrategyVersion | null
+}
+
+export interface StrategyDraft {
+  name: string | null
+  rules_json: Record<string, unknown>
+}
+
 async function request<T>(path: string, init: RequestInit = {}, token?: string): Promise<T> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (token) headers.Authorization = `Bearer ${token}`
@@ -31,6 +54,7 @@ async function request<T>(path: string, init: RequestInit = {}, token?: string):
     }
     throw new Error(`${res.status}: ${detail}`)
   }
+  if (res.status === 204) return undefined as T
   return (await res.json()) as T
 }
 
@@ -46,10 +70,16 @@ export async function register(email: string, password: string): Promise<void> {
   await request('/auth/register', { method: 'POST', body: JSON.stringify({ email, password }) })
 }
 
-export async function createJob(token: string, query: string): Promise<string> {
+export async function createJob(
+  token: string,
+  query: string,
+  strategyVersionId?: string | null,
+): Promise<string> {
+  const body: Record<string, unknown> = { query }
+  if (strategyVersionId) body.strategy_version_id = strategyVersionId
   const data = await request<{ job_id: string }>(
     '/jobs/single-stock',
-    { method: 'POST', body: JSON.stringify({ query }) },
+    { method: 'POST', body: JSON.stringify(body) },
     token,
   )
   return data.job_id
@@ -61,4 +91,32 @@ export function getJob(token: string, jobId: string): Promise<JobStatus> {
 
 export function getReport(token: string, jobId: string): Promise<Report> {
   return request<Report>(`/jobs/${jobId}/report`, {}, token)
+}
+
+export function listStrategies(token: string): Promise<StrategyListItem[]> {
+  return request<StrategyListItem[]>('/strategies', {}, token)
+}
+
+export function draftStrategy(token: string, text: string, name?: string): Promise<StrategyDraft> {
+  return request<StrategyDraft>(
+    '/strategies/draft',
+    { method: 'POST', body: JSON.stringify({ text, name: name || null }) },
+    token,
+  )
+}
+
+export async function createStrategy(
+  token: string,
+  name: string,
+  rulesJson: Record<string, unknown>,
+  description = '',
+): Promise<{ latest_version_id: string | null }> {
+  return request(
+    '/strategies',
+    {
+      method: 'POST',
+      body: JSON.stringify({ name, description, rules_json: rulesJson, changelog: 'initial' }),
+    },
+    token,
+  )
 }

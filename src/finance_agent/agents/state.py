@@ -11,4 +11,5 @@ class SingleStockState(TypedDict, total=False):
     tool_payloads: list[dict]
     report_markdown: str
     sources: list[dict]
+    strategy_fit: dict | None
     error: str

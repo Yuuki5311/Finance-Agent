@@ -14,7 +14,7 @@ from finance_agent.api.schemas import (
     SingleStockJobRequest,
 )
 from finance_agent.auth.deps import get_current_user
-from finance_agent.db.models import Job, RunSnapshot, User
+from finance_agent.db.models import Job, RunSnapshot, Strategy, StrategyVersion, User
 from finance_agent.db.session import get_session
 from finance_agent.worker.settings import redis_settings
 
@@ -50,6 +50,18 @@ async def _load_authorized_job(job_id: UUID, user: User, session: AsyncSession) 
     return job
 
 
+async def _authorized_strategy_version(
+    version_id: UUID, user: User, session: AsyncSession
+) -> StrategyVersion:
+    ver = await session.get(StrategyVersion, version_id)
+    if ver is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Strategy version not found")
+    strat = await session.get(Strategy, ver.strategy_id)
+    if strat is None or (strat.owner_user_id != user.id and user.role != "admin"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Not allowed to use this strategy")
+    return ver
+
+
 @router.post("/single-stock", response_model=JobCreatedOut, status_code=status.HTTP_202_ACCEPTED)
 async def create_single_stock_job(
     body: SingleStockJobRequest,
@@ -57,11 +69,18 @@ async def create_single_stock_job(
     session: AsyncSession = Depends(get_session),
     enqueue: Enqueue = Depends(get_enqueue),
 ):
+    strategy_version_id = body.strategy_version_id
+    if strategy_version_id is not None:
+        await _authorized_strategy_version(strategy_version_id, user, session)
     job = Job(
         owner_user_id=user.id,
         job_type="single_stock_analysis",
         status="queued",
-        input_json={"query": body.query},
+        input_json={
+            "query": body.query,
+            "strategy_version_id": str(strategy_version_id) if strategy_version_id else None,
+        },
+        strategy_version_id=strategy_version_id,
     )
     session.add(job)
     await session.commit()
