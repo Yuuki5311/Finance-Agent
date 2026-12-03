@@ -1,6 +1,6 @@
 import re
 
-_TICKER_RE = re.compile(r"^(?:(?P<pre>SH|SZ|BJ)[.]?)?(?P<code>\d{6})(?:[.](?P<suf>SH|SZ|BJ))?$", re.I)
+_TICKER_RE = re.compile(r"^(?:(?P<pre>SH|SZ|BJ)[.]?)?(?P<code>\d{6})(?:[.](?P<suf>SH|SZ|BJ))?$", re.IGNORECASE)
 
 
 def to_bare_code(ticker: str) -> str:

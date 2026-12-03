@@ -3,7 +3,9 @@ import pandas as pd
 import pytest
 
 from finance_agent.config import get_settings
-from finance_agent.data.providers.akshare_announcements import AkShareAnnouncementProvider
+from finance_agent.data.providers.akshare_announcements import (
+    AkShareAnnouncementProvider,
+)
 from finance_agent.data.providers.akshare_common import to_bare_code
 from finance_agent.data.providers.akshare_fundamentals import AkShareFundamentalProvider
 from finance_agent.data.service import build_data_service

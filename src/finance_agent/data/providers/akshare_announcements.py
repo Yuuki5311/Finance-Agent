@@ -63,7 +63,7 @@ class AkShareAnnouncementProvider:
                             snippet=_str_or_none(r.get("公告类型")),
                         )
                     )
-        except Exception as exc:  # soft failure: degrade, never raise
+        except Exception as exc:  # noqa: BLE001 - soft failure: degrade, never raise
             logger.warning("AKShare announcements failed for %s: %s", ticker, exc)
             return AnnouncementsResult(
                 ticker=ticker,
