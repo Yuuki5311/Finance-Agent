@@ -10,7 +10,7 @@ from finance_agent.data.protocols import (
     FundamentalProvider,
     MarketDataProvider,
 )
-from finance_agent.data.types import BarsResult
+from finance_agent.data.types import BarsResult, FundamentalsResult
 
 
 class DataService:
@@ -38,6 +38,11 @@ class DataService:
         result = await self._market.get_bars(ticker, start, end, adjust)
         await self._cache.set(key, result)
         return result
+
+    async def get_fundamentals(self, ticker: str, as_of: str) -> FundamentalsResult:
+        if self._fundamentals is None:
+            raise RuntimeError("Fundamentals provider is not configured")
+        return await self._fundamentals.get_fundamentals(ticker, as_of)
 
 
 def _build_fundamentals(name: str) -> FundamentalProvider | None:
