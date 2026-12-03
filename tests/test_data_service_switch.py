@@ -25,6 +25,13 @@ def test_build_data_service_baostock(monkeypatch):
     assert ds.market_provider_name == "baostock"
 
 
+def test_build_data_service_unknown_provider_raises(monkeypatch):
+    monkeypatch.setenv("DATA_PROVIDER_MARKET", "typo-provider")
+    get_settings.cache_clear()
+    with pytest.raises(ValueError, match="typo-provider"):
+        build_data_service(get_settings())
+
+
 async def test_fake_service_get_bars(monkeypatch):
     monkeypatch.setenv("DATA_PROVIDER_MARKET", "fake")
     get_settings.cache_clear()

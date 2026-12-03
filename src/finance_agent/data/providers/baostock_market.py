@@ -1,4 +1,5 @@
 import asyncio
+import threading
 from datetime import UTC, datetime
 
 import baostock as bs
@@ -7,6 +8,7 @@ from finance_agent.data.types import Bar, BarsResult, DataMeta
 
 # BaoStock adjustflag: 1=hfq, 2=qfq, 3=none
 _ADJUST_FLAGS = {"hfq": "1", "qfq": "2", "none": "3"}
+_BS_LOCK = threading.Lock()
 _FIELDS = "date,open,high,low,close,volume,amount"
 
 
@@ -29,6 +31,13 @@ def _fetch_bars_sync(ticker: str, start: str, end: str, adjust: str) -> list[Bar
     if adjust not in _ADJUST_FLAGS:
         raise ValueError(f"Unsupported adjust: {adjust!r}")
     bs_code = to_baostock_code(ticker)
+    # BaoStock login state is process-global: serialize login->query->logout so
+    # concurrent to_thread calls cannot log each other out mid-query.
+    with _BS_LOCK:
+        return _fetch_bars_locked(bs_code, start, end, adjust)
+
+
+def _fetch_bars_locked(bs_code: str, start: str, end: str, adjust: str) -> list[Bar]:
     login = bs.login()
     if login.error_code != "0":
         raise RuntimeError(f"baostock login failed: {login.error_msg}")

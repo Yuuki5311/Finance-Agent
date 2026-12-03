@@ -48,12 +48,15 @@ def build_data_service(settings: Settings) -> DataService:
 
         market: MarketDataProvider = BaoStockMarketProvider()
         cache = RedisBarsCache(settings.redis_url)
-    else:
+    elif name == "fake":
         from finance_agent.data.providers.fake import FakeMarketDataProvider
 
-        name = "fake"
         market = FakeMarketDataProvider()
         cache = NullBarsCache()
+    else:
+        raise ValueError(
+            f"Unknown data_provider_market: {name!r} (expected 'baostock' or 'fake')"
+        )
     return DataService(
         market=market,
         fundamentals=None,

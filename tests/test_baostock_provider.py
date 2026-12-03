@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from finance_agent.data.providers import baostock_market as bm
@@ -59,6 +61,29 @@ async def test_login_failure(monkeypatch):
     monkeypatch.setattr(bm.bs, "login", lambda: _Result([], "1", "boom"))
     with pytest.raises(RuntimeError):
         await BaoStockMarketProvider().get_bars("600000.SH", "2024-01-01", "2024-01-05")
+
+
+async def test_concurrent_fetches_are_serialized(monkeypatch):
+    """login->query->logout must not interleave across threads (global session)."""
+    import asyncio
+
+    events: list[str] = []
+
+    def fake_query(code, fields, **kw):
+        events.append("query")
+        time.sleep(0.05)  # give another thread a chance to interleave if unlocked
+        return _Result([["2024-01-02", "10.0", "10.5", "9.8", "10.2", "1000", "10200"]])
+
+    monkeypatch.setattr(bm.bs, "login", lambda: events.append("login") or _Result([]))
+    monkeypatch.setattr(bm.bs, "logout", lambda: events.append("logout"))
+    monkeypatch.setattr(bm.bs, "query_history_k_data_plus", fake_query)
+
+    p = BaoStockMarketProvider()
+    await asyncio.gather(
+        p.get_bars("600000.SH", "2024-01-01", "2024-01-05"),
+        p.get_bars("000001.SZ", "2024-01-01", "2024-01-05"),
+    )
+    assert events == ["login", "query", "logout", "login", "query", "logout"]
 
 
 @pytest.mark.integration
