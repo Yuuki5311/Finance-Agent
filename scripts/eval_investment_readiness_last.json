@@ -1,0 +1,112 @@
+{
+  "score": 100.0,
+  "critical_ok": true,
+  "ready": true,
+  "threshold": 85.0,
+  "results": [
+    {
+      "suite": "A_scorecard",
+      "case_id": "A1_full_mild_vol",
+      "passed": true,
+      "critical": true,
+      "detail": "suitable/long_term/score=103",
+      "weight": 1.5
+    },
+    {
+      "suite": "A_scorecard",
+      "case_id": "A2_no_industry_never_suitable",
+      "passed": true,
+      "critical": true,
+      "detail": "cautious/mixed/score=55",
+      "weight": 1.5
+    },
+    {
+      "suite": "A_scorecard",
+      "case_id": "A3_high_vol_not_long_term",
+      "passed": true,
+      "critical": true,
+      "detail": "cautious/short_term/score=60",
+      "weight": 1.5
+    },
+    {
+      "suite": "A_scorecard",
+      "case_id": "A4_thin_not_suitable",
+      "passed": true,
+      "critical": true,
+      "detail": "unsuitable/avoid/score=25",
+      "weight": 1.5
+    },
+    {
+      "suite": "A_scorecard",
+      "case_id": "A5_determinism_repeat",
+      "passed": true,
+      "critical": true,
+      "detail": "suitable/long_term/95",
+      "weight": 2.0
+    },
+    {
+      "suite": "A_scorecard",
+      "case_id": "A6_weak_industry_rank_lowers_score",
+      "passed": true,
+      "critical": false,
+      "detail": "strong=103 weak=80",
+      "weight": 1.0
+    },
+    {
+      "suite": "B_pytest",
+      "case_id": "investment_scorecard+single_stock",
+      "passed": true,
+      "critical": true,
+      "detail": "15 passed, 1 warning in 10.62s",
+      "weight": 3.0
+    },
+    {
+      "suite": "C_pipeline_stability",
+      "case_id": "600000.SH_dual_run",
+      "passed": true,
+      "critical": true,
+      "detail": "r1=unsuitable/avoid/25 r2=unsuitable/avoid/25 src=scorecard+llm status=succeeded",
+      "weight": 2.0
+    },
+    {
+      "suite": "C_pipeline_stability",
+      "case_id": "000001.SZ_dual_run",
+      "passed": true,
+      "critical": true,
+      "detail": "r1=unsuitable/avoid/25 r2=unsuitable/avoid/25 src=scorecard+llm status=succeeded",
+      "weight": 2.0
+    },
+    {
+      "suite": "C_pipeline_stability",
+      "case_id": "003010.SZ_dual_run",
+      "passed": true,
+      "critical": true,
+      "detail": "r1=unsuitable/avoid/25 r2=unsuitable/avoid/25 src=scorecard+llm status=succeeded",
+      "weight": 2.0
+    },
+    {
+      "suite": "D_live_freeze",
+      "case_id": "600000.SH_frozen_evidence",
+      "passed": true,
+      "critical": false,
+      "detail": "suitable/long_term/95 industry=yes headlines=8",
+      "weight": 1.5
+    },
+    {
+      "suite": "D_live_freeze",
+      "case_id": "000001.SZ_frozen_evidence",
+      "passed": true,
+      "critical": false,
+      "detail": "suitable/long_term/95 industry=yes headlines=8",
+      "weight": 1.5
+    },
+    {
+      "suite": "D_live_freeze",
+      "case_id": "300750.SZ_frozen_evidence",
+      "passed": true,
+      "critical": false,
+      "detail": "suitable/long_term/95 industry=yes headlines=8",
+      "weight": 1.5
+    }
+  ]
+}

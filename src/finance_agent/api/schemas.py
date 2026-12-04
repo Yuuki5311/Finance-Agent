@@ -26,10 +26,79 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
 
 
+class AttachmentIn(BaseModel):
+    filename: str = Field(min_length=1, max_length=255)
+    content_type: str | None = "application/octet-stream"
+    text: str | None = None
+    content_base64: str | None = None
+
+
 class SingleStockJobRequest(BaseModel):
     query: str = Field(min_length=1, max_length=2000)
+    context_text: str | None = Field(default=None, max_length=8000)
+    attachments: list[AttachmentIn] | None = Field(default=None, max_length=5)
+    # Kept for backward compatibility; single-stock UI no longer binds strategies.
     strategy_version_ids: list[UUID] | None = None
     strategy_version_id: UUID | None = None
+
+
+class StrategyBacktestJobRequest(BaseModel):
+    strategy_version_id: UUID | None = None
+    strategy_version_ids: list[UUID] | None = None
+    ticker: str = Field(
+        min_length=1,
+        max_length=32,
+        description="A-share 6-digit code (exchange suffix optional)",
+    )
+    start: str
+    end: str
+    notes: str | None = Field(
+        default=None,
+        max_length=4000,
+        description="User notes: orchestration instructions and/or free-form comments",
+    )
+    # Backward-compatible alias; prefer `notes`.
+    orchestration_text: str | None = Field(default=None, max_length=4000)
+
+    @field_validator("ticker")
+    @classmethod
+    def normalize_ticker(cls, value: str) -> str:
+        from finance_agent.strategies.universe import normalize_market_ticker
+
+        try:
+            return normalize_market_ticker(value)
+        except ValueError as exc:
+            raise ValueError(
+                "ticker must be a 6-digit A-share code (e.g. 600000); exchange suffix optional"
+            ) from exc
+
+    @model_validator(mode="after")
+    def validate_backtest_request(self):
+        try:
+            start = date.fromisoformat(self.start)
+            end = date.fromisoformat(self.end)
+        except ValueError as exc:
+            raise ValueError("start/end must be YYYY-MM-DD") from exc
+        if start > end:
+            raise ValueError("start must be <= end")
+        ids: list[UUID] = []
+        if self.strategy_version_ids:
+            for item in self.strategy_version_ids:
+                if item not in ids:
+                    ids.append(item)
+        if self.strategy_version_id is not None and self.strategy_version_id not in ids:
+            # Legacy single field: append if list empty, else keep list order and
+            # ensure legacy id is present at front only when list was empty.
+            if not ids:
+                ids = [self.strategy_version_id]
+        if not ids:
+            raise ValueError("strategy_version_ids or strategy_version_id is required")
+        self.strategy_version_ids = ids
+        self.strategy_version_id = ids[0]
+        merged_notes = (self.notes or self.orchestration_text or "").strip()
+        self.notes = merged_notes or None
+        self.orchestration_text = self.notes
+        return self
 
 
 class StrategyScreenJobRequest(BaseModel):
@@ -38,6 +107,7 @@ class StrategyScreenJobRequest(BaseModel):
     end: str
     universe: Literal["connect_sample", "custom", "all_a"] | None = None
     tickers: list[str] | None = None
+    stock_group_ids: list[UUID] | None = None
     sample_size: int = Field(default=100, ge=1, le=500)
 
     @field_validator("universe", mode="before")
@@ -67,9 +137,26 @@ class StrategyDraftOut(BaseModel):
     rules_json: dict
 
 
+DEFAULT_STRATEGY_CATEGORY = "默认策略"
+
+
+def normalize_strategy_category(value: str | None) -> str:
+    text = (value or "").strip()
+    return text[:64] if text else DEFAULT_STRATEGY_CATEGORY
+
+
+class StrategyCategoryCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+
+
+class StrategyCategoryOut(BaseModel):
+    name: str
+
+
 class StrategyCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     description: str | None = ""
+    category: str | None = Field(default=None, max_length=64)
     rules_json: dict
     changelog: str | None = "initial"
 
@@ -77,6 +164,7 @@ class StrategyCreateRequest(BaseModel):
 class StrategyPatchRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = None
+    category: str | None = Field(default=None, max_length=64)
 
 
 class StrategyVersionCreateRequest(BaseModel):
@@ -88,6 +176,7 @@ class StrategyOut(BaseModel):
     id: UUID
     name: str
     description: str
+    category: str
     visibility: str
     created_at: datetime
 
@@ -105,6 +194,7 @@ class StrategyListItemOut(BaseModel):
     id: UUID
     name: str
     description: str
+    category: str
     visibility: str
     created_at: datetime
     latest_version: StrategyVersionOut | None = None
@@ -135,3 +225,29 @@ class ReportOut(BaseModel):
     job_id: UUID
     report_markdown: str
     sources: list[dict]
+
+
+class StockGroupCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    description: str = Field(default="", max_length=500)
+    tickers: list[str] | None = None
+
+
+class StockGroupPatchRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    description: str | None = Field(default=None, max_length=500)
+    tickers: list[str] | None = None
+
+
+class StockGroupTickersRequest(BaseModel):
+    tickers: list[str] = Field(min_length=1)
+
+
+class StockGroupOut(BaseModel):
+    id: UUID
+    name: str
+    description: str
+    tickers: list[str]
+    ticker_count: int
+    created_at: datetime
+    updated_at: datetime

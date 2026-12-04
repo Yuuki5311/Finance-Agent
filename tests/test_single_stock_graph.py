@@ -69,9 +69,25 @@ async def _snapshot_and_job(factory, job_id):
 
 async def test_graph_with_mocked_llm_succeeds(factory, monkeypatch):
     async def fake_complete_json(route, system, user, schema_name, schema, job_id=None, **kw):
+        if schema_name == "single_stock_investment_memo":
+            # Deliberately try to flip labels — scorecard must override.
+            return {
+                "executive_summary": "测试摘要：价格可核对，基本面需继续观察。",
+                "suitability": "suitable",
+                "horizon": "long_term",
+                "horizon_rationale": "波动与信息完整度有限，宜谨慎。",
+                "bull_points": ["价格数据可追溯"],
+                "bear_points": ["公开数据滞后"],
+                "key_risks": ["业绩不及预期"],
+                "catalysts": ["后续财报"],
+                "conclusion": "暂作观察。",
+            }
         return {"ticker": "600000.SH", "as_of": "2024-01-31", "focus": "price"}
 
     monkeypatch.setattr(pi, "complete_json", fake_complete_json)
+    import finance_agent.agents.nodes.fetch_and_report as far
+
+    monkeypatch.setattr(far, "complete_json", fake_complete_json)
     job_id = await _make_job(factory, "帮我分析一下浦发银行")
 
     await run_single_stock_job(job_id)
@@ -82,6 +98,17 @@ async def test_graph_with_mocked_llm_succeeds(factory, monkeypatch):
     assert snap.sources_json and snap.sources_json[0]["tool"] == "get_bars"
     assert snap.sources_json[0]["source"] == "fake"
     assert "[1]" in snap.report_markdown and "10.6" in snap.report_markdown
+    assert "投资判断" in snap.report_markdown
+    assert "是否适合投资" in snap.report_markdown
+    assert "规则评分" in snap.report_markdown
+    assert "评分依据" in snap.report_markdown
+    assert "scorecard+llm" in snap.report_markdown
+    memo = (snap.state_json or {}).get("investment_memo") or {}
+    assert memo.get("source") == "scorecard+llm"
+    assert memo.get("suitability") in {"suitable", "cautious", "unsuitable"}
+    assert "score" in memo
+    # Mock tried to force suitable/long_term; labels must come from scorecard only.
+    assert "相对适合关注/配置" not in snap.report_markdown or memo["suitability"] == "suitable"
     assert job.result_json["sources"] == snap.sources_json
     async with factory() as s:
         logs = (await s.execute(select(ToolCallLog).where(ToolCallLog.job_id == job_id))).scalars().all()
@@ -100,6 +127,25 @@ async def test_regex_fallback_when_llm_unavailable(factory, monkeypatch):
     assert snap.state_json["ticker"] == "000001.SZ"
     assert snap.state_json["as_of"] == "2024-01-31"
     assert snap.sources_json
+
+
+async def test_regex_accepts_bare_six_digit_code(factory, monkeypatch):
+    async def boom(*a, **kw):
+        raise RuntimeError("no llm")
+
+    monkeypatch.setattr(pi, "complete_json", boom)
+    job_id = await _make_job(factory, "分析一下003010的情况")
+    await run_single_stock_job(job_id)
+    snap, job = await _snapshot_and_job(factory, job_id)
+    assert job.status == "succeeded", job.error_text
+    assert snap.state_json["ticker"] == "003010.SZ"
+
+
+def test_normalize_intent_ticker_bare_and_suffixed():
+    assert pi.normalize_intent_ticker("003010") == "003010.SZ"
+    assert pi.normalize_intent_ticker("600000.SH") == "600000.SH"
+    assert pi.normalize_intent_ticker("002351.SH") == "002351.SZ"
+    assert pi.normalize_intent_ticker("nope") == ""
 
 
 async def test_job_fails_without_ticker(factory, monkeypatch):

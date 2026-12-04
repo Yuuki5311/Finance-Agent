@@ -28,7 +28,7 @@ arq finance_agent.worker.settings.WorkerSettings
 cd web && npm install && npm run dev
 ```
 
-Jobs API (Bearer token required): `POST /jobs/single-stock` (`{"query": "..."}` → `{"job_id"}`), `GET /jobs/{job_id}`, `GET /jobs/{job_id}/report`. Members can only access their own jobs; admins can read all. Queries should include a ticker like `600000.SH` when no LLM key is configured.
+Jobs API (Bearer token required): `POST /jobs/single-stock` (`{"query": "..."}` → `{"job_id"}`), `GET /jobs/{job_id}`, `GET /jobs/{job_id}/report`. Members can only access their own jobs; admins can read all. Queries should include a 6-digit ticker like `600000` (exchange suffix optional).
 
 ## Tests
 

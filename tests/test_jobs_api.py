@@ -98,6 +98,38 @@ async def test_create_and_read_job(client, factory):
     assert rep["sources"][0]["tool"] == "get_bars"
 
 
+async def test_single_stock_optional_context_and_attachment(client, factory):
+    h = await _user(factory)
+    r = await client.post(
+        "/jobs/single-stock",
+        json={
+            "query": "分析 600000.SH",
+            "context_text": "关注估值是否偏高",
+            "attachments": [
+                {
+                    "filename": "note.txt",
+                    "content_type": "text/plain",
+                    "text": "持仓成本约 10.5",
+                }
+            ],
+        },
+        headers=h,
+    )
+    assert r.status_code in (200, 202)
+    job_id = r.json()["job_id"]
+    job = (await client.get(f"/jobs/{job_id}", headers=h)).json()
+    assert job["status"] == "succeeded", job
+    assert job["input"]["context_text"] == "关注估值是否偏高"
+    assert job["input"]["attachments"][0]["filename"] == "note.txt"
+    rep = (await client.get(f"/jobs/{job_id}/report", headers=h)).json()
+    assert "用户补充上下文" in rep["report_markdown"]
+    assert "关注估值是否偏高" in rep["report_markdown"]
+    assert "note.txt" in rep["report_markdown"]
+    tools = {s["tool"] for s in rep["sources"]}
+    assert "user_context" in tools
+    assert "user_attachment" in tools
+
+
 async def test_owner_isolation_and_admin(client, factory):
     owner, other, admin = await _user(factory), await _user(factory), await _user(factory, "admin")
     job_id = (await client.post("/jobs/single-stock", json={"query": "分析浦发银行"}, headers=owner)).json()["job_id"]

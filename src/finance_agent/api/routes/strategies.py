@@ -5,6 +5,9 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from finance_agent.api.schemas import (
+    DEFAULT_STRATEGY_CATEGORY,
+    StrategyCategoryCreateRequest,
+    StrategyCategoryOut,
     StrategyCreateRequest,
     StrategyDetailOut,
     StrategyDraftOut,
@@ -14,14 +17,26 @@ from finance_agent.api.schemas import (
     StrategyPatchRequest,
     StrategyVersionCreateRequest,
     StrategyVersionOut,
+    normalize_strategy_category,
 )
 from finance_agent.auth.deps import get_current_user
-from finance_agent.db.models import Job, Strategy, StrategyVersion, User
+from finance_agent.db.models import Job, Strategy, StrategyCategory, StrategyVersion, User
 from finance_agent.db.session import get_session
 from finance_agent.strategies.dsl import StrategyRules
 from finance_agent.strategies.parse_nl import parse_strategy_nl
 
 router = APIRouter(prefix="/strategies", tags=["strategies"])
+
+
+def _strategy_out(strat: Strategy) -> StrategyOut:
+    return StrategyOut(
+        id=strat.id,
+        name=strat.name,
+        description=strat.description,
+        category=strat.category or DEFAULT_STRATEGY_CATEGORY,
+        visibility=strat.visibility,
+        created_at=strat.created_at,
+    )
 
 
 async def _owned_strategy(strategy_id: UUID, user: User, session: AsyncSession) -> Strategy:
@@ -31,6 +46,23 @@ async def _owned_strategy(strategy_id: UUID, user: User, session: AsyncSession) 
     if strat.owner_user_id != user.id and user.role != "admin":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Not allowed to access this strategy")
     return strat
+
+
+async def _ensure_named_category(session: AsyncSession, user_id: UUID, name: str) -> str:
+    normalized = normalize_strategy_category(name)
+    if normalized == DEFAULT_STRATEGY_CATEGORY:
+        return normalized
+    existing = (
+        await session.execute(
+            select(StrategyCategory).where(
+                StrategyCategory.owner_user_id == user_id,
+                StrategyCategory.name == normalized,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is None:
+        session.add(StrategyCategory(owner_user_id=user_id, name=normalized))
+    return normalized
 
 
 @router.post("/draft", response_model=StrategyDraftOut)
@@ -43,6 +75,57 @@ async def draft_strategy(
     return StrategyDraftOut(name=body.name, rules_json=rules.model_dump())
 
 
+@router.get("/categories", response_model=list[StrategyCategoryOut])
+async def list_strategy_categories(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    names: set[str] = {DEFAULT_STRATEGY_CATEGORY}
+    rows = (
+        await session.execute(
+            select(StrategyCategory.name).where(StrategyCategory.owner_user_id == user.id)
+        )
+    ).scalars().all()
+    names.update(rows)
+    used = (
+        await session.execute(
+            select(Strategy.category).where(Strategy.owner_user_id == user.id).distinct()
+        )
+    ).scalars().all()
+    for value in used:
+        names.add(normalize_strategy_category(value))
+    ordered = sorted(
+        names,
+        key=lambda name: (0 if name == DEFAULT_STRATEGY_CATEGORY else 1, name),
+    )
+    return [StrategyCategoryOut(name=name) for name in ordered]
+
+
+@router.post(
+    "/categories",
+    response_model=StrategyCategoryOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_strategy_category(
+    body: StrategyCategoryCreateRequest,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    name = normalize_strategy_category(body.name)
+    existing = (
+        await session.execute(
+            select(StrategyCategory).where(
+                StrategyCategory.owner_user_id == user.id,
+                StrategyCategory.name == name,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is None:
+        session.add(StrategyCategory(owner_user_id=user.id, name=name))
+        await session.commit()
+    return StrategyCategoryOut(name=name)
+
+
 @router.post("", response_model=StrategyDetailOut, status_code=status.HTTP_201_CREATED)
 async def create_strategy(
     body: StrategyCreateRequest,
@@ -50,10 +133,12 @@ async def create_strategy(
     session: AsyncSession = Depends(get_session),
 ):
     rules = StrategyRules.model_validate(body.rules_json)
+    category = await _ensure_named_category(session, user.id, body.category)
     strat = Strategy(
         owner_user_id=user.id,
         name=body.name.strip(),
         description=(body.description or "").strip(),
+        category=category,
         visibility="private",
     )
     session.add(strat)
@@ -70,13 +155,7 @@ async def create_strategy(
     await session.refresh(strat)
     await session.refresh(ver)
     return StrategyDetailOut(
-        strategy=StrategyOut(
-            id=strat.id,
-            name=strat.name,
-            description=strat.description,
-            visibility=strat.visibility,
-            created_at=strat.created_at,
-        ),
+        strategy=_strategy_out(strat),
         versions=[
             StrategyVersionOut(
                 id=ver.id,
@@ -116,6 +195,7 @@ async def list_strategies(
                 id=strat.id,
                 name=strat.name,
                 description=strat.description,
+                category=strat.category or DEFAULT_STRATEGY_CATEGORY,
                 visibility=strat.visibility,
                 created_at=strat.created_at,
                 latest_version=StrategyVersionOut(
@@ -160,13 +240,7 @@ async def get_strategy(
     ]
     latest_id = version_outs[-1].id if version_outs else None
     return StrategyDetailOut(
-        strategy=StrategyOut(
-            id=strat.id,
-            name=strat.name,
-            description=strat.description,
-            visibility=strat.visibility,
-            created_at=strat.created_at,
-        ),
+        strategy=_strategy_out(strat),
         versions=version_outs,
         latest_version_id=latest_id,
     )
@@ -186,15 +260,11 @@ async def patch_strategy(
         strat.name = body.name.strip()
     if body.description is not None:
         strat.description = body.description.strip()
+    if body.category is not None:
+        strat.category = await _ensure_named_category(session, user.id, body.category)
     await session.commit()
     await session.refresh(strat)
-    return StrategyOut(
-        id=strat.id,
-        name=strat.name,
-        description=strat.description,
-        visibility=strat.visibility,
-        created_at=strat.created_at,
-    )
+    return _strategy_out(strat)
 
 
 @router.delete("/{strategy_id}", status_code=status.HTTP_204_NO_CONTENT)

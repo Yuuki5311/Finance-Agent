@@ -11,6 +11,8 @@ RuleWhen = Literal[
     "close_below_ma",
     "close_up_pct_from_low",
     "close_down_pct_from_high",
+    "ma_cross_up",
+    "ma_cross_down",
     "always",
 ]
 
@@ -39,6 +41,18 @@ class RuleClause(BaseModel):
                 raise ValueError("pct must be in (0, 1]")
             out["window"] = window
             out["pct"] = pct
+        if when in ("ma_cross_up", "ma_cross_down"):
+            short_window = int(out.get("short_window", 5))
+            long_window = int(out.get("long_window", 10))
+            if short_window < 2 or short_window > 250:
+                raise ValueError("short_window must be between 2 and 250")
+            if long_window < 2 or long_window > 250:
+                raise ValueError("long_window must be between 2 and 250")
+            if short_window >= long_window:
+                raise ValueError("short_window must be < long_window")
+            out["short_window"] = short_window
+            out["long_window"] = long_window
+            out["require_rising"] = bool(out.get("require_rising", False))
         return out
 
 
@@ -55,6 +69,36 @@ class RiskRules(BaseModel):
         if v <= 0 or v > 1:
             raise ValueError("risk percentages must be in (0, 1]")
         return float(v)
+
+
+class GridRules(BaseModel):
+    """Pyramid / grid sizing relative to initial cash.
+
+    After an entry, each ``step_pct`` move from the last anchor triggers a
+    partial ``buy_pct`` (down) or ``sell_pct`` (up) trade sized as a fraction
+    of initial cash.
+    """
+
+    step_pct: float | None = None
+    buy_pct: float | None = None
+    sell_pct: float | None = None
+
+    @field_validator("step_pct", "buy_pct", "sell_pct")
+    @classmethod
+    def _pct_range(cls, v: float | None) -> float | None:
+        if v is None:
+            return v
+        if v <= 0 or v > 1:
+            raise ValueError("grid percentages must be in (0, 1]")
+        return float(v)
+
+    @property
+    def enabled(self) -> bool:
+        return (
+            self.step_pct is not None
+            and self.buy_pct is not None
+            and self.sell_pct is not None
+        )
 
 
 class UniverseHints(BaseModel):
@@ -74,6 +118,7 @@ class StrategyRules(BaseModel):
     entry: list[RuleClause] = Field(default_factory=list)
     exit: list[RuleClause] = Field(default_factory=list)
     risk: RiskRules = Field(default_factory=RiskRules)
+    grid: GridRules = Field(default_factory=GridRules)
     universe_hints: UniverseHints = Field(default_factory=UniverseHints)
     source_text: str = ""
     unparsed_clauses: list[str] = Field(default_factory=list)
@@ -86,7 +131,7 @@ class StrategyRules(BaseModel):
                 self.risk.take_profit_pct,
                 self.risk.max_position_pct,
             ]
-        ):
+        ) and not self.grid.enabled:
             # Allow empty structured rules if there are unparsed clauses (NL leftovers).
             if not self.unparsed_clauses:
                 raise ValueError("strategy must contain at least one entry/exit/risk rule")

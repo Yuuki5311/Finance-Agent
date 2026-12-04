@@ -10,7 +10,8 @@ from finance_agent.data.protocols import (
     FundamentalProvider,
     MarketDataProvider,
 )
-from finance_agent.data.types import BarsResult, FundamentalsResult
+from finance_agent.data.types import AnnouncementsResult, BarsResult, FundamentalsResult
+from finance_agent.strategies.universe import normalize_market_ticker
 
 
 class DataService:
@@ -28,14 +29,20 @@ class DataService:
         self._cache: BarsCache = cache or NullBarsCache()
         self.market_provider_name = market_provider_name
 
+    @staticmethod
+    def _market_ticker(ticker: str) -> str:
+        """Accept bare 6-digit codes or suffixed forms at every data entrypoint."""
+        return normalize_market_ticker(ticker)
+
     async def get_bars(
         self, ticker: str, start: str, end: str, adjust: str = "qfq"
     ) -> BarsResult:
-        key = bars_cache_key(ticker, start, end, adjust)
+        market_ticker = self._market_ticker(ticker)
+        key = bars_cache_key(market_ticker, start, end, adjust)
         cached = await self._cache.get(key)
         if cached is not None:
             return cached
-        result = await self._market.get_bars(ticker, start, end, adjust)
+        result = await self._market.get_bars(market_ticker, start, end, adjust)
         await self._cache.set(key, result)
         return result
 
@@ -48,7 +55,14 @@ class DataService:
     async def get_fundamentals(self, ticker: str, as_of: str) -> FundamentalsResult:
         if self._fundamentals is None:
             raise RuntimeError("Fundamentals provider is not configured")
-        return await self._fundamentals.get_fundamentals(ticker, as_of)
+        return await self._fundamentals.get_fundamentals(self._market_ticker(ticker), as_of)
+
+    async def search_announcements(self, ticker: str, limit: int = 10) -> AnnouncementsResult:
+        if self._announcements is None:
+            raise RuntimeError("Announcements provider is not configured")
+        return await self._announcements.search_announcements(
+            self._market_ticker(ticker), limit=limit
+        )
 
 
 def _build_fundamentals(name: str) -> FundamentalProvider | None:

@@ -14,14 +14,16 @@ class Settings(BaseSettings):
     data_provider_market: str = "baostock"
     data_provider_fundamentals: str = "akshare"
     data_provider_announcements: str = "akshare"
+    # DeepSeek API (OpenAI-compatible). Legacy deepseek-chat / deepseek-reasoner
+    # were retired 2026-07-24; use deepseek-flash or deepseek-v4-pro.
     llm_lite_base_url: str = "https://api.deepseek.com"
-    llm_lite_model: str = "deepseek-chat"
+    llm_lite_model: str = "deepseek-flash"
     llm_lite_api_key: str = ""
     llm_reasoner_base_url: str = "https://api.deepseek.com"
-    llm_reasoner_model: str = "deepseek-reasoner"
+    llm_reasoner_model: str = "deepseek-v4-pro"
     llm_reasoner_api_key: str = ""
     llm_coder_base_url: str = "https://api.deepseek.com"
-    llm_coder_model: str = "deepseek-chat"
+    llm_coder_model: str = "deepseek-flash"
     llm_coder_api_key: str = ""
 
 

@@ -26,6 +26,7 @@ def to_market_ticker(code: str) -> str:
 
 
 def normalize_tickers(raw: list[str]) -> list[str]:
+    """Extract bare 6-digit A-share codes from free-form inputs (suffix optional)."""
     normalized: list[str] = []
     seen: set[str] = set()
     for ticker in raw:
@@ -37,6 +38,25 @@ def normalize_tickers(raw: list[str]) -> list[str]:
             seen.add(code)
             normalized.append(code)
     return normalized
+
+
+def normalize_market_ticker(raw: str) -> str:
+    """Normalize user input to ``CODE.EXCHANGE``.
+
+    Accepts bare ``600000`` / ``003010``, or suffixed forms; exchange is inferred
+    from the 6-digit code (wrong suffixes like ``002351.SH`` become ``002351.SZ``).
+    """
+    codes = normalize_tickers([raw])
+    if not codes:
+        raise ValueError(f"Invalid ticker: {raw!r}")
+    return to_market_ticker(codes[0])
+
+
+def try_normalize_market_ticker(raw: str) -> str:
+    try:
+        return normalize_market_ticker(raw)
+    except ValueError:
+        return ""
 
 
 def sample_connect_universe(tickers: list[str], sample_size: int = 100) -> list[str]:

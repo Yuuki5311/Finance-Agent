@@ -6,6 +6,7 @@ from finance_agent.data.providers.fake import FakeMarketDataProvider
 from finance_agent.data.service import DataService
 from finance_agent.strategies.universe import (
     CONNECT_SAMPLE_NOTE,
+    normalize_market_ticker,
     normalize_tickers,
     sample_connect_universe,
     to_market_ticker,
@@ -47,6 +48,14 @@ def test_normalize_tickers_extracts_bare_codes_and_deduplicates():
 )
 def test_to_market_ticker_maps_a_share_prefixes(code, expected):
     assert to_market_ticker(code) == expected
+
+
+def test_normalize_market_ticker_accepts_bare_and_suffixed():
+    assert normalize_market_ticker("600000") == "600000.SH"
+    assert normalize_market_ticker("003010") == "003010.SZ"
+    assert normalize_market_ticker("002351.SH") == "002351.SZ"
+    with pytest.raises(ValueError):
+        normalize_market_ticker("bad")
 
 
 def test_connect_sample_note_and_size():

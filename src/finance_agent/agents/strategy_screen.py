@@ -113,6 +113,14 @@ async def run_strategy_screen_job(job_id: UUID) -> None:
             universe_note = CONNECT_SAMPLE_NOTE.format(n=len(tickers))
         elif universe == "custom":
             tickers = normalize_tickers(input_json.get("tickers") or [])[:500]
+            group_n = len(input_json.get("stock_group_ids") or [])
+            if group_n:
+                universe_note = (
+                    f"自定义股票池：已合并 {group_n} 个股票组与补充代码，"
+                    f"共 {len(tickers)} 只标的。"
+                )
+            else:
+                universe_note = f"自定义股票池：共 {len(tickers)} 只标的。"
         elif universe == "all_a":
             exclude_st = any(
                 rules.universe_hints.exclude_st for rules in rules_by_id.values()

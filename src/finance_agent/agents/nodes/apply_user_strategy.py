@@ -38,8 +38,12 @@ def _bars_cite_index(sources: list[dict]) -> int | None:
 
 
 def _insert_fit_before_disclaimer(report: str, fit_markdown: str) -> str:
-    marker = "_All figures are taken directly"
-    if marker not in report:
+    markers = (
+        "_All figures are taken directly",
+        "_所有定量数字均来自上方引用的工具结果",
+    )
+    marker = next((m for m in markers if m in report), None)
+    if marker is None:
         return report.rstrip() + "\n\n" + fit_markdown + "\n"
     head, tail = report.split(marker, 1)
     return head.rstrip() + "\n\n" + fit_markdown + "\n\n" + marker + tail

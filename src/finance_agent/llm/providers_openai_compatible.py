@@ -51,7 +51,14 @@ async def chat_completion(
 
     async with httpx.AsyncClient(transport=transport, timeout=timeout) as client:
         while True:
-            payload: dict[str, Any] = {"model": cfg.model, "messages": messages, "temperature": 0}
+            # DeepSeek V4+ enables thinking by default; for structured JSON we
+            # disable it so the final `content` stays a clean JSON object.
+            payload: dict[str, Any] = {
+                "model": cfg.model,
+                "messages": messages,
+                "temperature": 0,
+                "thinking": {"type": "disabled"},
+            }
             if use_json_mode:
                 payload["response_format"] = {"type": "json_object"}
             try:

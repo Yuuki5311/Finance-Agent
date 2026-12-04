@@ -50,6 +50,8 @@ async def run_single_stock_job(job_id: UUID) -> None:
         "job_id": str(job_id),
         "user_id": str(job.owner_user_id),
         "raw_query": str(input_json.get("query") or input_json.get("raw_query") or ""),
+        "context_text": str(input_json.get("context_text") or ""),
+        "attachments": list(input_json.get("attachments") or []),
     }
     if input_json.get("as_of"):
         state["as_of"] = str(input_json["as_of"])

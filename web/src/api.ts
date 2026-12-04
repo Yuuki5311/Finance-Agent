@@ -1,4 +1,11 @@
-export const API_BASE: string = import.meta.env.VITE_API_BASE ?? 'http://localhost:8000'
+function defaultApiBase(): string {
+  if (import.meta.env.VITE_API_BASE) return import.meta.env.VITE_API_BASE as string
+  // Keep page host and API host identical (localhost vs 127.0.0.1) to avoid browser CORS/fetch failures.
+  const host = typeof window !== 'undefined' ? window.location.hostname : '127.0.0.1'
+  return `http://${host}:8000`
+}
+
+export const API_BASE: string = defaultApiBase()
 
 export type Source = Record<string, unknown>
 
@@ -19,6 +26,12 @@ export interface JobResultSummary {
   match_count?: number
   scanned?: number | null
   progress?: { done: number; total: number } | null
+  strategy_direction?: string | null
+  strategy_return?: number | null
+  buy_hold_direction?: string | null
+  buy_hold_return?: number | null
+  trade_count?: number | null
+  critique_summary?: string | null
 }
 
 export interface JobStatus {
@@ -48,10 +61,13 @@ export interface StrategyListItem {
   id: string
   name: string
   description: string
+  category: string
   visibility: string
   created_at: string
   latest_version: StrategyVersion | null
 }
+
+export const DEFAULT_STRATEGY_CATEGORY = '默认策略'
 
 export interface StrategyDraft {
   name: string | null
@@ -89,16 +105,67 @@ export async function register(email: string, password: string): Promise<void> {
   await request('/auth/register', { method: 'POST', body: JSON.stringify({ email, password }) })
 }
 
+async function fileToAttachment(file: File): Promise<{
+  filename: string
+  content_type: string
+  content_base64: string
+}> {
+  const buffer = await file.arrayBuffer()
+  const bytes = new Uint8Array(buffer)
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]!)
+  return {
+    filename: file.name,
+    content_type: file.type || 'application/octet-stream',
+    content_base64: btoa(binary),
+  }
+}
+
 export async function createSingleStockJob(
   token: string,
   query: string,
-  strategyVersionIds?: string[],
+  options?: {
+    contextText?: string
+    files?: File[]
+  },
 ): Promise<string> {
   const body: Record<string, unknown> = { query }
-  if (strategyVersionIds) body.strategy_version_ids = strategyVersionIds
+  const contextText = options?.contextText?.trim()
+  if (contextText) body.context_text = contextText
+  if (options?.files?.length) {
+    body.attachments = await Promise.all(options.files.map((file) => fileToAttachment(file)))
+  }
   const data = await request<{ job_id: string }>(
     '/jobs/single-stock',
     { method: 'POST', body: JSON.stringify(body) },
+    token,
+  )
+  return data.job_id
+}
+
+export async function createStrategyBacktestJob(
+  token: string,
+  body: {
+    strategyVersionIds: string[]
+    ticker: string
+    start: string
+    end: string
+    notes?: string
+  },
+): Promise<string> {
+  const data = await request<{ job_id: string }>(
+    '/jobs/strategy-backtest',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        strategy_version_ids: body.strategyVersionIds,
+        strategy_version_id: body.strategyVersionIds[0],
+        ticker: body.ticker,
+        start: body.start,
+        end: body.end,
+        notes: body.notes?.trim() || null,
+      }),
+    },
     token,
   )
   return data.job_id
@@ -116,10 +183,22 @@ export function listStrategies(token: string): Promise<StrategyListItem[]> {
   return request<StrategyListItem[]>('/strategies', {}, token)
 }
 
+export function listStrategyCategories(token: string): Promise<{ name: string }[]> {
+  return request<{ name: string }[]>('/strategies/categories', {}, token)
+}
+
+export function createStrategyCategory(token: string, name: string): Promise<{ name: string }> {
+  return request<{ name: string }>(
+    '/strategies/categories',
+    { method: 'POST', body: JSON.stringify({ name }) },
+    token,
+  )
+}
+
 export function patchStrategy(
   token: string,
   strategyId: string,
-  patch: { name?: string; description?: string },
+  patch: { name?: string; description?: string; category?: string },
 ): Promise<StrategyListItem> {
   return request<StrategyListItem>(
     `/strategies/${strategyId}`,
@@ -154,7 +233,18 @@ export interface StrategyScreenJobInput {
   end: string
   universe?: 'connect_sample' | 'custom' | 'all_a'
   tickers?: string[]
+  stockGroupIds?: string[]
   sampleSize?: number
+}
+
+export interface StockGroup {
+  id: string
+  name: string
+  description: string
+  tickers: string[]
+  ticker_count: number
+  created_at: string
+  updated_at: string
 }
 
 export async function createStrategyScreenJob(token: string, input: StrategyScreenJobInput): Promise<string> {
@@ -168,12 +258,68 @@ export async function createStrategyScreenJob(token: string, input: StrategyScre
         end: input.end,
         universe: input.universe,
         tickers: input.tickers,
+        stock_group_ids: input.stockGroupIds,
         sample_size: input.sampleSize,
       }),
     },
     token,
   )
   return data.job_id
+}
+
+export function listStockGroups(token: string): Promise<StockGroup[]> {
+  return request<StockGroup[]>('/stock-groups', undefined, token)
+}
+
+export function createStockGroup(
+  token: string,
+  input: { name: string; description?: string; tickers?: string[] },
+): Promise<StockGroup> {
+  return request<StockGroup>(
+    '/stock-groups',
+    { method: 'POST', body: JSON.stringify(input) },
+    token,
+  )
+}
+
+export function patchStockGroup(
+  token: string,
+  groupId: string,
+  patch: { name?: string; description?: string; tickers?: string[] },
+): Promise<StockGroup> {
+  return request<StockGroup>(
+    `/stock-groups/${groupId}`,
+    { method: 'PATCH', body: JSON.stringify(patch) },
+    token,
+  )
+}
+
+export function addStockGroupTickers(
+  token: string,
+  groupId: string,
+  tickers: string[],
+): Promise<StockGroup> {
+  return request<StockGroup>(
+    `/stock-groups/${groupId}/tickers`,
+    { method: 'POST', body: JSON.stringify({ tickers }) },
+    token,
+  )
+}
+
+export function removeStockGroupTickers(
+  token: string,
+  groupId: string,
+  tickers: string[],
+): Promise<StockGroup> {
+  return request<StockGroup>(
+    `/stock-groups/${groupId}/tickers/remove`,
+    { method: 'POST', body: JSON.stringify({ tickers }) },
+    token,
+  )
+}
+
+export function deleteStockGroup(token: string, groupId: string): Promise<void> {
+  return request<void>(`/stock-groups/${groupId}`, { method: 'DELETE' }, token)
 }
 
 export function draftStrategy(token: string, text: string, name?: string): Promise<StrategyDraft> {
@@ -189,12 +335,19 @@ export async function createStrategy(
   name: string,
   rulesJson: Record<string, unknown>,
   description = '',
+  category?: string,
 ): Promise<{ latest_version_id: string | null }> {
   return request(
     '/strategies',
     {
       method: 'POST',
-      body: JSON.stringify({ name, description, rules_json: rulesJson, changelog: 'initial' }),
+      body: JSON.stringify({
+        name,
+        description,
+        category: category ?? null,
+        rules_json: rulesJson,
+        changelog: 'initial',
+      }),
     },
     token,
   )

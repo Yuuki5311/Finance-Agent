@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from finance_agent.agents.nodes import parse_intent as pi
+from finance_agent.agents import strategy_backtest as strategy_backtest_mod
 from finance_agent.api.main import app
 from finance_agent.api.routes.jobs import get_enqueue
 from finance_agent.auth.passwords import hash_password
@@ -36,8 +37,12 @@ async def factory(monkeypatch):
             raise RuntimeError("force heuristic")
         return {"ticker": "600000.SH", "as_of": "2024-01-03", "focus": "price"}
 
+    async def fail_llm(*args, **kwargs):
+        raise RuntimeError("force heuristic summary")
+
     monkeypatch.setattr(pi, "complete_json", fake_complete_json)
     monkeypatch.setattr(parse_nl, "complete_json", fake_complete_json)
+    monkeypatch.setattr(strategy_backtest_mod, "complete_json", fail_llm)
     registry.set_data_service(
         DataService(
             market=FakeMarketDataProvider(),
@@ -73,6 +78,73 @@ async def _headers(factory, role="member") -> dict:
 async def client(factory):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         yield c
+
+
+async def test_create_and_patch_strategy_category(client, factory):
+    h = await _headers(factory)
+    auth = {"Authorization": h["Authorization"]}
+    draft = await client.post(
+        "/strategies/draft",
+        headers=auth,
+        json={"text": "站上20日均线买入，止损8%"},
+    )
+    rules = draft.json()["rules_json"]
+    created = await client.post(
+        "/strategies",
+        headers=auth,
+        json={"name": "趋势A", "category": "趋势", "rules_json": rules},
+    )
+    assert created.status_code == 201
+    strategy = created.json()["strategy"]
+    assert strategy["category"] == "趋势"
+    strategy_id = strategy["id"]
+
+    patched = await client.patch(
+        f"/strategies/{strategy_id}",
+        headers=auth,
+        json={"category": "  短线  "},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["category"] == "短线"
+
+    blank = await client.patch(
+        f"/strategies/{strategy_id}",
+        headers=auth,
+        json={"category": "   "},
+    )
+    assert blank.status_code == 200
+    assert blank.json()["category"] == "默认策略"
+
+    listed = await client.get("/strategies", headers=auth)
+    assert listed.status_code == 200
+    item = next(x for x in listed.json() if x["id"] == strategy_id)
+    assert item["category"] == "默认策略"
+
+
+async def test_create_empty_strategy_category(client, factory):
+    h = await _headers(factory)
+    auth = {"Authorization": h["Authorization"]}
+    created = await client.post(
+        "/strategies/categories",
+        headers=auth,
+        json={"name": "波段"},
+    )
+    assert created.status_code == 201
+    assert created.json()["name"] == "波段"
+
+    listed = await client.get("/strategies/categories", headers=auth)
+    assert listed.status_code == 200
+    names = [item["name"] for item in listed.json()]
+    assert names[0] == "默认策略"
+    assert "波段" in names
+
+    again = await client.post(
+        "/strategies/categories",
+        headers=auth,
+        json={"name": "波段"},
+    )
+    assert again.status_code == 201
+    assert again.json()["name"] == "波段"
 
 
 async def test_draft_create_list_and_isolation(client, factory):
@@ -207,3 +279,45 @@ async def test_cannot_bind_others_strategy(client, factory):
         json={"query": "分析 600000.SH", "strategy_version_id": version_id},
     )
     assert r.status_code == 403
+
+
+async def test_strategy_backtest_job(client, factory):
+    h = await _headers(factory)
+    auth = {"Authorization": h["Authorization"]}
+    rules = {
+        "schema_version": 1,
+        "horizon_days": 20,
+        "entry": [{"id": "e1", "when": "always", "params": {}}],
+        "exit": [],
+        "risk": {},
+        "universe_hints": {"exclude_st": True},
+        "source_text": "always long",
+        "unparsed_clauses": [],
+        "reserved": {"target_action": None, "target_weight": None},
+    }
+    created = await client.post(
+        "/strategies",
+        headers=auth,
+        json={"name": "backtest-demo", "rules_json": rules},
+    )
+    assert created.status_code == 201
+    version_id = created.json()["latest_version_id"]
+    r = await client.post(
+        "/jobs/strategy-backtest",
+        headers=auth,
+        json={
+            "strategy_version_id": version_id,
+            "ticker": "600000.SH",
+            "start": "2024-01-02",
+            "end": "2024-01-03",
+        },
+    )
+    assert r.status_code == 202
+    job_id = r.json()["job_id"]
+    job = (await client.get(f"/jobs/{job_id}", headers=auth)).json()
+    assert job["status"] == "succeeded", job
+    assert job["result_summary"]["strategy_direction"] in {"涨", "跌", "平"}
+    assert job["result_summary"]["critique_summary"]
+    report = (await client.get(f"/jobs/{job_id}/report", headers=auth)).json()
+    assert "策略回溯验证" in report["report_markdown"]
+    assert "模型总结" in report["report_markdown"]

@@ -12,11 +12,20 @@ from finance_agent.api.schemas import (
     JobOut,
     ReportOut,
     SingleStockJobRequest,
+    StrategyBacktestJobRequest,
     StrategyScreenJobRequest,
 )
 from finance_agent.auth.deps import get_current_user
-from finance_agent.db.models import Job, RunSnapshot, Strategy, StrategyVersion, User
+from finance_agent.db.models import (
+    Job,
+    RunSnapshot,
+    StockGroup,
+    Strategy,
+    StrategyVersion,
+    User,
+)
 from finance_agent.db.session import get_session
+from finance_agent.jobs.attachments import normalize_attachment_payloads
 from finance_agent.strategies.universe import normalize_tickers
 from finance_agent.worker.settings import redis_settings
 
@@ -84,12 +93,21 @@ async def create_single_stock_job(
     )
     for version_id in strategy_version_ids:
         await _authorized_strategy_version(version_id, user, session)
+    try:
+        attachments = normalize_attachment_payloads(
+            [item.model_dump() for item in (body.attachments or [])]
+        )
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+    context_text = (body.context_text or "").strip() or None
     job = Job(
         owner_user_id=user.id,
         job_type="single_stock_analysis",
         status="queued",
         input_json={
             "query": body.query,
+            "context_text": context_text,
+            "attachments": attachments,
             "strategy_version_ids": [str(version_id) for version_id in strategy_version_ids],
         },
         strategy_version_id=strategy_version_ids[0] if strategy_version_ids else None,
@@ -108,6 +126,50 @@ async def create_single_stock_job(
 
 
 @router.post(
+    "/strategy-backtest",
+    response_model=JobCreatedOut,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def create_strategy_backtest_job(
+    body: StrategyBacktestJobRequest,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    enqueue: Enqueue = Depends(get_enqueue),
+):
+    version_ids = list(body.strategy_version_ids or [])
+    for version_id in version_ids:
+        await _authorized_strategy_version(version_id, user, session)
+    job = Job(
+        owner_user_id=user.id,
+        job_type="strategy_backtest",
+        status="queued",
+        input_json={
+            "strategy_version_id": str(version_ids[0]),
+            "strategy_version_ids": [str(v) for v in version_ids],
+            "ticker": body.ticker.strip(),
+            "start": body.start,
+            "end": body.end,
+            "notes": (body.notes or "").strip() or None,
+            "orchestration_text": (body.notes or "").strip() or None,
+        },
+        strategy_version_id=version_ids[0],
+    )
+    session.add(job)
+    await session.commit()
+    try:
+        await enqueue(str(job.id))
+    except Exception as exc:
+        logger.exception("Failed to enqueue job %s", job.id)
+        job.status = "failed"
+        job.error_text = f"enqueue failed: {type(exc).__name__}: {exc}"
+        await session.commit()
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "Could not enqueue job"
+        )
+    return JobCreatedOut(job_id=job.id)
+
+
+@router.post(
     "/strategy-screen",
     response_model=JobCreatedOut,
     status_code=status.HTTP_202_ACCEPTED,
@@ -122,12 +184,41 @@ async def create_strategy_screen_job(
         await _authorized_strategy_version(version_id, user, session)
     universe = body.universe or "connect_sample"
     tickers = body.tickers
+    stock_group_ids = list(body.stock_group_ids or [])
     if universe == "custom":
-        tickers = normalize_tickers(tickers or [])[:500]
+        merged: list[str] = []
+        seen: set[str] = set()
+        if stock_group_ids:
+            rows = (
+                await session.execute(
+                    select(StockGroup).where(
+                        StockGroup.owner_user_id == user.id,
+                        StockGroup.id.in_(stock_group_ids),
+                    )
+                )
+            ).scalars().all()
+            found = {row.id for row in rows}
+            missing = [gid for gid in stock_group_ids if gid not in found]
+            if missing:
+                raise HTTPException(
+                    status.HTTP_404_NOT_FOUND,
+                    "One or more stock groups were not found",
+                )
+            for row in rows:
+                for code in normalize_tickers(list(row.tickers or [])):
+                    if code not in seen:
+                        seen.add(code)
+                        merged.append(code)
+        for code in normalize_tickers(tickers or []):
+            if code not in seen:
+                seen.add(code)
+                merged.append(code)
+        tickers = merged[:500]
         if not tickers:
             raise HTTPException(
                 status.HTTP_400_BAD_REQUEST,
-                "Custom universe must contain at least one valid ticker",
+                "Custom universe must contain at least one valid ticker "
+                "(from stock groups and/or pasted codes)",
             )
     job = Job(
         owner_user_id=user.id,
@@ -141,6 +232,7 @@ async def create_strategy_screen_job(
             "end": body.end,
             "universe": universe,
             "tickers": tickers,
+            "stock_group_ids": [str(gid) for gid in stock_group_ids] or None,
             "sample_size": body.sample_size,
         },
         strategy_version_id=body.strategy_version_ids[0],
@@ -185,6 +277,17 @@ async def get_job(
             "match_count": len(matches),
             "scanned": result.get("scanned"),
             "progress": result.get("progress"),
+        }
+    elif job.job_type == "strategy_backtest":
+        metrics = result.get("metrics") or {}
+        summary = {
+            "ticker": result.get("ticker"),
+            "strategy_direction": metrics.get("strategy_direction"),
+            "strategy_return": metrics.get("strategy_return"),
+            "buy_hold_direction": metrics.get("buy_hold_direction"),
+            "buy_hold_return": metrics.get("buy_hold_return"),
+            "trade_count": metrics.get("trade_count"),
+            "critique_summary": (result.get("critique") or {}).get("summary"),
         }
     else:
         summary = (

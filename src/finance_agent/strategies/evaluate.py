@@ -18,6 +18,14 @@ def _sma(values: list[float], window: int) -> float | None:
     return sum(chunk) / window
 
 
+def _sma_at(values: list[float], end_idx: int, window: int) -> float | None:
+    """SMA of `window` bars ending at inclusive index `end_idx`."""
+    if end_idx + 1 < window or end_idx < 0:
+        return None
+    chunk = values[end_idx + 1 - window : end_idx + 1]
+    return sum(chunk) / window
+
+
 def _eval_clause(clause: RuleClause, bars: list[dict]) -> tuple[str, str]:
     """Return (status, note) where status in passed|failed|unknown."""
     if not bars:
@@ -40,6 +48,43 @@ def _eval_clause(clause: RuleClause, bars: list[dict]) -> tuple[str, str]:
             return ("passed" if ok else "failed"), f"close={last:.4f} ma{window}={ma:.4f}"
         ok = last < ma
         return ("passed" if ok else "failed"), f"close={last:.4f} ma{window}={ma:.4f}"
+
+    if when in ("ma_cross_up", "ma_cross_down"):
+        short_w = int(params.get("short_window", 5))
+        long_w = int(params.get("long_window", 10))
+        require_rising = bool(params.get("require_rising", False))
+        # Need previous bar's MAs too.
+        if len(closes) < long_w + 1:
+            return "unknown", f"need {long_w + 1} bars for MA cross, have {len(closes)}"
+        i = len(closes) - 1
+        short_now = _sma_at(closes, i, short_w)
+        long_now = _sma_at(closes, i, long_w)
+        short_prev = _sma_at(closes, i - 1, short_w)
+        long_prev = _sma_at(closes, i - 1, long_w)
+        if None in (short_now, long_now, short_prev, long_prev):
+            return "unknown", "insufficient bars for MA cross"
+        assert short_now is not None and long_now is not None
+        assert short_prev is not None and long_prev is not None
+        if when == "ma_cross_up":
+            crossed = short_prev <= long_prev and short_now > long_now
+        else:
+            crossed = short_prev >= long_prev and short_now < long_now
+        rising_ok = True
+        if require_rising and crossed:
+            short_prev2 = _sma_at(closes, i - 1, short_w)
+            long_prev2 = _sma_at(closes, i - 1, long_w)
+            # Compare current MA to previous MA (already have prev); rising means now > prev.
+            rising_ok = short_now > short_prev and long_now > long_prev
+            if short_prev2 is None or long_prev2 is None:
+                rising_ok = short_now > short_prev and long_now > long_prev
+        ok = crossed and rising_ok
+        return (
+            ("passed" if ok else "failed"),
+            (
+                f"ma{short_w}={short_now:.4f} ma{long_w}={long_now:.4f} "
+                f"prev=({short_prev:.4f},{long_prev:.4f}) rising={require_rising}"
+            ),
+        )
 
     if when == "close_up_pct_from_low":
         window = int(params.get("window", 20))
@@ -71,9 +116,17 @@ def _eval_clause(clause: RuleClause, bars: list[dict]) -> tuple[str, str]:
 
 
 def max_entry_lookback(rules_list: list[StrategyRules]) -> int:
-    windows = [20]
+    windows = [1]
     for rules in rules_list:
-        for clause in rules.entry:
+        for clause in list(rules.entry) + list(rules.exit):
+            if clause.when == "always":
+                continue
+            if clause.when in ("ma_cross_up", "ma_cross_down"):
+                short_w = int(clause.params.get("short_window", 5))
+                long_w = int(clause.params.get("long_window", 10))
+                windows.append(long_w + 1)
+                windows.append(short_w + 1)
+                continue
             windows.append(int(clause.params.get("window", 20)))
     return max(windows)
 
@@ -86,6 +139,28 @@ def entries_passed(
     if not rules.entry:
         return True, [{"note": "no entry clauses", "status": "passed"}]
     for clause in rules.entry:
+        status, note = _eval_clause(clause, bars)
+        details.append(
+            {
+                "id": clause.id,
+                "when": clause.when,
+                "status": status,
+                "note": note,
+            }
+        )
+        if status != "passed":
+            ok = False
+    return ok, details
+
+
+def exits_passed(
+    rules: StrategyRules, bars: list[dict]
+) -> tuple[bool, list[dict]]:
+    details = []
+    if not rules.exit:
+        return False, [{"note": "no exit clauses", "status": "failed"}]
+    ok = True
+    for clause in rules.exit:
         status, note = _eval_clause(clause, bars)
         details.append(
             {
