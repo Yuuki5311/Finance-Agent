@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { createPortal } from 'react-dom'
 import ReactMarkdown from 'react-markdown'
 import {
   createSingleStockJob,
@@ -12,7 +13,9 @@ import {
   deleteStockGroup,
   deleteStrategy,
   draftStrategy,
+  fetchLimitUpLadder,
   getJob,
+  getLimitUpNote,
   getReport,
   listStockGroups,
   listStrategies,
@@ -20,9 +23,13 @@ import {
   login,
   patchStockGroup,
   patchStrategy,
+  refreshLimitUp,
   register,
+  upsertLimitUpNote,
 } from './api'
 import type {
+  LimitUpEntry,
+  LimitUpLadder,
   Report,
   Source,
   StockGroup,
@@ -36,7 +43,15 @@ import './App.css'
 const TOKEN_KEY = 'finance_agent_token'
 const POLL_MS = 2000
 
-type AppView = 'hub' | 'strategies' | 'analyze' | 'screen' | 'backtest'
+type AppView = 'hub' | 'strategies' | 'analyze' | 'screen' | 'backtest' | 'limit_up'
+
+type LimitUpCellSelection = {
+  trade_date: string
+  ticker: string
+  name: string
+  board_count: number
+  industry: string
+}
 
 type StrategyCategoryGroup = { category: string; items: StrategyListItem[] }
 
@@ -170,7 +185,7 @@ function JobStatusBar({ jobId, status: jobStatus }: { jobId: string; status: str
 export default function App() {
   const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_KEY))
   const [view, setView] = useState<AppView>('hub')
-  const [email, setEmail] = useState('')
+  const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [authError, setAuthError] = useState('')
   const [authInfo, setAuthInfo] = useState('')
@@ -224,6 +239,18 @@ export default function App() {
   const [backtestDirection, setBacktestDirection] = useState('')
   const [backtestReturn, setBacktestReturn] = useState<number | null>(null)
   const backtestTimer = useRef<number | null>(null)
+
+  const [limitUpLadder, setLimitUpLadder] = useState<LimitUpLadder | null>(null)
+  const [limitUpBusy, setLimitUpBusy] = useState(false)
+  const [limitUpError, setLimitUpError] = useState('')
+  const [limitUpMsg, setLimitUpMsg] = useState('')
+  const [limitUpCell, setLimitUpCell] = useState<LimitUpCellSelection | null>(null)
+  const [limitUpNoteText, setLimitUpNoteText] = useState('')
+  const [limitUpNoteBusy, setLimitUpNoteBusy] = useState(false)
+  const [limitUpNoteLoading, setLimitUpNoteLoading] = useState(false)
+  const [limitUpNoteHad, setLimitUpNoteHad] = useState(false)
+  const [limitUpModalError, setLimitUpModalError] = useState('')
+  const limitUpLoaded = useRef(false)
 
   const [strategyName, setStrategyName] = useState('')
   const [strategyCategory, setStrategyCategory] = useState(DEFAULT_STRATEGY_CATEGORY)
@@ -298,6 +325,13 @@ export default function App() {
     }
   }, [token, refreshStrategies, refreshStockGroups])
 
+  // 进入策略选股时重新拉取股票组：「连板股」由涨停聚焦自动维护，保证勾选到最新数据
+  useEffect(() => {
+    if (token && view === 'screen') {
+      void refreshStockGroups(token)
+    }
+  }, [token, view, refreshStockGroups])
+
   const editingSelectedId = selectedStrategyIds.length === 1 ? selectedStrategyIds[0]! : null
   const editingSelected = editingSelectedId
     ? strategies.find((s) => s.id === editingSelectedId) ?? null
@@ -358,7 +392,7 @@ export default function App() {
     setAuthError('')
     setAuthInfo('')
     try {
-      const t = await login(email, password)
+      const t = await login(username.trim(), password)
       localStorage.setItem(TOKEN_KEY, t)
       setToken(t)
       setView('hub')
@@ -371,7 +405,7 @@ export default function App() {
     setAuthError('')
     setAuthInfo('')
     try {
-      await register(email, password)
+      await register(username.trim(), password)
       setAuthInfo('注册成功，请登录')
     } catch (err) {
       setAuthError((err as Error).message)
@@ -714,6 +748,123 @@ export default function App() {
 
   const backtestBusy = backtestStatus === 'queued' || backtestStatus === 'running'
 
+  const loadLimitUp = useCallback(
+    async (force = false) => {
+      if (!token) return
+      setLimitUpBusy(true)
+      setLimitUpError('')
+      try {
+        // refresh(15) only tops up the latest 15 trading days; the table shows ALL stored history.
+        const data = force ? await refreshLimitUp(token, 15) : await fetchLimitUpLadder(token)
+        setLimitUpLadder(data)
+        setLimitUpMsg(
+          data.synced_tickers.length
+            ? `已同步到股票组「连板股」(${data.synced_tickers.length}，取最近15个交易日)`
+            : '连板股组已就绪（当前窗口暂无股票）',
+        )
+        limitUpLoaded.current = true
+      } catch (err) {
+        const msg = (err as Error).message
+        setLimitUpError(msg)
+        if (msg.startsWith('401')) logout()
+      } finally {
+        setLimitUpBusy(false)
+      }
+    },
+    [token],
+  )
+
+  useEffect(() => {
+    if (view !== 'limit_up' || !token) return
+    if (!limitUpLoaded.current) void loadLimitUp(false)
+  }, [view, token, loadLimitUp])
+
+  const closeLimitUpEditor = useCallback(() => {
+    setLimitUpCell(null)
+    setLimitUpNoteText('')
+    setLimitUpNoteHad(false)
+    setLimitUpModalError('')
+  }, [])
+
+  // Esc closes the note editor
+  useEffect(() => {
+    if (!limitUpCell) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeLimitUpEditor()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [limitUpCell, closeLimitUpEditor])
+
+  const setLimitUpCellHasNote = (tradeDate: string, ticker: string, hasNote: boolean) => {
+    setLimitUpLadder((prev) =>
+      prev
+        ? {
+            ...prev,
+            days: prev.days.map((day) =>
+              day.date !== tradeDate
+                ? day
+                : {
+                    ...day,
+                    entries: day.entries.map((e) =>
+                      e.ticker === ticker ? { ...e, has_note: hasNote } : e,
+                    ),
+                  },
+            ),
+          }
+        : prev,
+    )
+  }
+
+  const openLimitUpCell = async (tradeDate: string, entry: LimitUpEntry) => {
+    if (!token) return
+    setLimitUpCell({
+      trade_date: tradeDate,
+      ticker: entry.ticker,
+      name: entry.name,
+      board_count: entry.board_count,
+      industry: entry.industry,
+    })
+    setLimitUpNoteText('')
+    setLimitUpNoteHad(false)
+    setLimitUpModalError('')
+    setLimitUpNoteLoading(true)
+    try {
+      const note = await getLimitUpNote(token, tradeDate, entry.ticker)
+      setLimitUpNoteText(note?.note_text ?? '')
+      setLimitUpNoteHad(Boolean(note?.note_text))
+    } catch (err) {
+      const msg = (err as Error).message
+      setLimitUpModalError(msg)
+      if (msg.startsWith('401')) logout()
+    } finally {
+      setLimitUpNoteLoading(false)
+    }
+  }
+
+  const saveLimitUpNote = async (remove = false) => {
+    if (!token || !limitUpCell) return
+    setLimitUpNoteBusy(true)
+    setLimitUpModalError('')
+    try {
+      const saved = await upsertLimitUpNote(token, {
+        trade_date: limitUpCell.trade_date,
+        ticker: limitUpCell.ticker,
+        board_count: limitUpCell.board_count,
+        note_text: remove ? '' : limitUpNoteText,
+      })
+      // Server returns null when the note was empty (deleted); update the green dot in place.
+      setLimitUpCellHasNote(limitUpCell.trade_date, limitUpCell.ticker, saved !== null)
+      closeLimitUpEditor()
+    } catch (err) {
+      const msg = (err as Error).message
+      setLimitUpModalError(msg)
+      if (msg.startsWith('401')) logout()
+    } finally {
+      setLimitUpNoteBusy(false)
+    }
+  }
+
   const categoryGroups = groupStrategiesByCategory(strategies, categoryNames)
   const categoryOptions = knownCategories(strategies, categoryNames)
   const focusedCategory =
@@ -738,12 +889,15 @@ export default function App() {
           <div className="panel">
             <form className="auth-form" onSubmit={onLogin}>
               <label className="field">
-                邮箱
+                用户名
                 <input
-                  type="email"
-                  placeholder="you@example.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  type="text"
+                  placeholder="3–32 位，无字符限制"
+                  autoComplete="username"
+                  minLength={3}
+                  maxLength={32}
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
                   required
                 />
               </label>
@@ -797,6 +951,17 @@ export default function App() {
             <button type="button" className="hub-entry" onClick={() => setView('backtest')}>
               <span className="hub-entry-title">策略回溯验证</span>
               <span className="hub-entry-desc">单票模拟盘回测，输出涨跌与模型点评</span>
+            </button>
+            <button
+              type="button"
+              className="hub-entry"
+              onClick={() => {
+                limitUpLoaded.current = false
+                setView('limit_up')
+              }}
+            >
+              <span className="hub-entry-title">涨停聚焦</span>
+              <span className="hub-entry-desc">连板天梯 · 格子备注 · 同步连板股</span>
             </button>
           </div>
         </>
@@ -1634,7 +1799,7 @@ export default function App() {
             </section>
           )}
         </div>
-      ) : (
+      ) : view === 'backtest' ? (
         <div className="panel">
           <div className="panel-head">
             <h2 className="panel-title">策略回溯验证</h2>
@@ -1793,6 +1958,182 @@ export default function App() {
               )}
             </section>
           )}
+        </div>
+      ) : (
+        <div className="panel limit-up-panel">
+          <div className="panel-head">
+            <h2 className="panel-title">涨停聚焦</h2>
+            {backToHub}
+          </div>
+          <p className="page-intro">
+            连板天梯按交易日与板数排列，历史数据永久保存、逐日累积，不会随日期滚动删除。点击格子可写备注（绿点表示已备注）。打开/刷新后自动同步到股票组「连板股」。
+          </p>
+          <div className="row tight limit-up-toolbar">
+            <span className="chip-meta">
+              {limitUpLadder?.as_of
+                ? `截至 ${limitUpLadder.as_of} · 已存 ${limitUpLadder.days.length} 个交易日`
+                : '尚未加载'}
+            </span>
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              disabled={limitUpBusy || !token}
+              onClick={() => void loadLimitUp(true)}
+            >
+              {limitUpBusy ? '加载中…' : '刷新数据'}
+            </button>
+          </div>
+          {limitUpError && (
+            <p className="note-banner bad" role="alert">
+              {limitUpError}
+            </p>
+          )}
+          {limitUpMsg && !limitUpError && (
+            <p className="note-banner ok" role="status">
+              {limitUpMsg}
+            </p>
+          )}
+          {limitUpLadder && limitUpLadder.days.length > 0 ? (
+            <div className="limit-up-scroll">
+              <table className="limit-up-table">
+                <thead>
+                  <tr>
+                    <th className="limit-up-corner">板</th>
+                    {limitUpLadder.days.map((day) => (
+                      <th key={day.date}>{day.date.slice(5)}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {Array.from({ length: limitUpLadder.max_board }, (_, i) => {
+                    const board = limitUpLadder.max_board - i
+                    return (
+                      <tr key={board}>
+                        <th scope="row">{board}板</th>
+                        {limitUpLadder.days.map((day) => {
+                          const cells = day.entries.filter((e) => e.display_board === board)
+                          return (
+                            <td key={`${day.date}-${board}`}>
+                              <div className="limit-up-cell-stack">
+                                {cells.map((entry) => (
+                                  <button
+                                    key={`${day.date}-${entry.ticker}`}
+                                    type="button"
+                                    className="limit-up-chip"
+                                    title={`${entry.ticker} ${entry.name}${entry.has_note ? '（有备注）' : ''}，点击编辑备注`}
+                                    onClick={() => void openLimitUpCell(day.date, entry)}
+                                  >
+                                    <span className="limit-up-chip-name">
+                                      {entry.name || entry.ticker}
+                                    </span>
+                                    {entry.has_note && (
+                                      <span
+                                        className="note-dot"
+                                        role="img"
+                                        aria-label="该格子有备注"
+                                      />
+                                    )}
+                                  </button>
+                                ))}
+                              </div>
+                            </td>
+                          )
+                        })}
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="empty-state">
+              {limitUpBusy ? '正在拉取涨停池…' : '暂无连板数据，点击「刷新数据」重试'}
+            </p>
+          )}
+
+          {limitUpCell &&
+            createPortal(
+            <div
+              className="limit-up-modal-backdrop"
+              onMouseDown={(e) => {
+                if (e.target === e.currentTarget && !limitUpNoteBusy) closeLimitUpEditor()
+              }}
+            >
+              <div
+                className="limit-up-modal"
+                role="dialog"
+                aria-modal="true"
+                aria-label={`编辑备注 ${limitUpCell.name}`}
+              >
+                <div className="limit-up-modal-head">
+                  <div>
+                    <h3 className="limit-up-modal-title">
+                      {limitUpCell.name || limitUpCell.ticker}
+                      <span className="limit-up-modal-code">{limitUpCell.ticker}</span>
+                    </h3>
+                    <p className="limit-up-modal-meta">
+                      {limitUpCell.trade_date} · {limitUpCell.board_count}板
+                      {limitUpCell.industry ? ` · ${limitUpCell.industry}` : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-ghost dark btn-sm"
+                    disabled={limitUpNoteBusy}
+                    onClick={closeLimitUpEditor}
+                    aria-label="关闭"
+                  >
+                    ✕
+                  </button>
+                </div>
+                <label className="field">
+                  备注
+                  <textarea
+                    rows={7}
+                    autoFocus
+                    value={limitUpNoteText}
+                    disabled={limitUpNoteLoading || limitUpNoteBusy}
+                    onChange={(e) => setLimitUpNoteText(e.target.value)}
+                    placeholder={
+                      limitUpNoteLoading
+                        ? '加载备注中…'
+                        : '记录题材、接力逻辑或风险点；保存后该格子右侧会出现绿点'
+                    }
+                  />
+                </label>
+                {limitUpModalError && <p className="msg-error">{limitUpModalError}</p>}
+                <div className="limit-up-modal-actions">
+                  <button
+                    type="button"
+                    className="btn-primary btn-sm"
+                    disabled={limitUpNoteLoading || limitUpNoteBusy}
+                    onClick={() => void saveLimitUpNote(false)}
+                  >
+                    {limitUpNoteBusy ? '保存中…' : '保存'}
+                  </button>
+                  {limitUpNoteHad && (
+                    <button
+                      type="button"
+                      className="btn-danger btn-sm"
+                      disabled={limitUpNoteLoading || limitUpNoteBusy}
+                      onClick={() => void saveLimitUpNote(true)}
+                    >
+                      删除备注
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-ghost dark btn-sm"
+                    disabled={limitUpNoteBusy}
+                    onClick={closeLimitUpEditor}
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            </div>,
+            document.body,
+            )}
         </div>
       )}
 

@@ -23,19 +23,19 @@ def check(name: str, ok: bool, evidence: str) -> None:
 
 async def main() -> int:
     pw = "password123"
-    a, b = f"a-{uuid.uuid4().hex[:8]}@example.com", f"b-{uuid.uuid4().hex[:8]}@example.com"
+    a, b = f"a-{uuid.uuid4().hex[:8]}", f"b-{uuid.uuid4().hex[:8]}"
     async with httpx.AsyncClient(base_url=BASE, timeout=30) as c:
         tokens = {}
         ok = True
-        for email in (a, b):
-            r = await c.post("/auth/register", json={"email": email, "password": pw})
+        for username in (a, b):
+            r = await c.post("/auth/register", json={"username": username, "password": pw})
             ok &= r.status_code == 201
-            r = await c.post("/auth/login", json={"email": email, "password": pw})
+            r = await c.post("/auth/login", json={"username": username, "password": pw})
             ok &= r.status_code == 200
-            tokens[email] = {"Authorization": f"Bearer {r.json()['access_token']}"}
+            tokens[username] = {"Authorization": f"Bearer {r.json()['access_token']}"}
         me = await c.get("/auth/me", headers=tokens[a])
-        ok &= me.status_code == 200 and me.json()["email"] == a
-        bad = await c.post("/auth/login", json={"email": a, "password": "wrong-password"})
+        ok &= me.status_code == 200 and me.json()["username"] == a
+        bad = await c.post("/auth/login", json={"username": a, "password": "wrong-password"})
         ok &= bad.status_code == 401
         check("3 register/login", ok, "register=201, login=200, /auth/me=200, bad password=401")
 

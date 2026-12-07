@@ -60,7 +60,7 @@ async def client(factory):
 async def _strategy(factory) -> tuple[dict, str]:
     async with factory() as session:
         user = User(
-            email=f"{uuid.uuid4().hex}@example.com",
+            username=f"{uuid.uuid4().hex}@example.com",
             password_hash=hash_password("password123"),
             role="member",
         )

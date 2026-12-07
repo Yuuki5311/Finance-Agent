@@ -26,7 +26,7 @@ from finance_agent.db.models import (
 )
 from finance_agent.db.session import get_session
 from finance_agent.jobs.attachments import normalize_attachment_payloads
-from finance_agent.strategies.universe import normalize_tickers
+from finance_agent.strategies.universe import MAX_UNIVERSE_TICKERS, normalize_tickers
 from finance_agent.worker.settings import redis_settings
 
 logger = logging.getLogger(__name__)
@@ -213,7 +213,7 @@ async def create_strategy_screen_job(
             if code not in seen:
                 seen.add(code)
                 merged.append(code)
-        tickers = merged[:500]
+        tickers = merged[:MAX_UNIVERSE_TICKERS]
         if not tickers:
             raise HTTPException(
                 status.HTTP_400_BAD_REQUEST,

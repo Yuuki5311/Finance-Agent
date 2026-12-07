@@ -44,7 +44,7 @@ async def test_tools_persist_tool_call_logs(monkeypatch):
     registry.set_data_service(service_no_fundamentals)
     try:
         async with async_session_factory() as s:
-            user = User(email=f"{uuid.uuid4().hex}@example.com", password_hash="x")
+            user = User(username=f"{uuid.uuid4().hex}@example.com", password_hash="x")
             s.add(user)
             await s.flush()
             job = Job(owner_user_id=user.id, job_type="single_stock_analysis", input_json={})

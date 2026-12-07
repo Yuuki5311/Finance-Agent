@@ -57,7 +57,7 @@ async def client(factory):
 async def _user_headers(factory) -> dict:
     async with factory() as session:
         user = User(
-            email=f"{uuid.uuid4().hex}@example.com",
+            username=f"{uuid.uuid4().hex}@example.com",
             password_hash=hash_password("password123"),
             role="member",
         )
@@ -114,10 +114,30 @@ async def test_stock_group_crud_and_ticker_edit(client, factory):
     assert deleted.status_code == 204
 
 
+async def test_stock_group_holds_more_than_500_tickers(client, factory):
+    async with factory() as session:
+        user = User(
+            username=f"{uuid.uuid4().hex}@example.com",
+            password_hash=hash_password("password123"),
+            role="member",
+        )
+        session.add(user)
+        await session.commit()
+        headers = {
+            "Authorization": f"Bearer {create_access_token(user.id, user.role)}"
+        }
+    codes = [f"{600000 + i:06d}" for i in range(800)]
+    created = await client.post(
+        "/stock-groups", headers=headers, json={"name": "大池子", "tickers": codes}
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["ticker_count"] == 800
+
+
 async def test_screen_custom_merges_stock_group(client, factory):
     async with factory() as session:
         user = User(
-            email=f"{uuid.uuid4().hex}@example.com",
+            username=f"{uuid.uuid4().hex}@example.com",
             password_hash=hash_password("password123"),
             role="member",
         )

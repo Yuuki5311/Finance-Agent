@@ -16,7 +16,8 @@ from finance_agent.api.schemas import (
 from finance_agent.auth.deps import get_current_user
 from finance_agent.db.models import StockGroup, User
 from finance_agent.db.session import get_session
-from finance_agent.strategies.universe import normalize_tickers
+from finance_agent.limit_up.ladder import sync_lianban_group_from_store
+from finance_agent.strategies.universe import MAX_UNIVERSE_TICKERS, normalize_tickers
 
 router = APIRouter(prefix="/stock-groups", tags=["stock-groups"])
 
@@ -35,7 +36,7 @@ def _out(group: StockGroup) -> StockGroupOut:
 
 
 def _normalize_group_tickers(raw: list[str] | None) -> list[str]:
-    return normalize_tickers(list(raw or []))[:500]
+    return normalize_tickers(list(raw or []))[:MAX_UNIVERSE_TICKERS]
 
 
 async def _owned_group(
@@ -56,6 +57,9 @@ async def list_stock_groups(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
+    # Keep the auto-managed 连板股 group fresh from stored 涨停聚焦 data so it is
+    # selectable in 策略选股 without opening the 涨停聚焦 page first.
+    await sync_lianban_group_from_store(session, user.id)
     rows = (
         await session.execute(
             select(StockGroup)
@@ -144,7 +148,7 @@ async def add_stock_group_tickers(
         if code not in seen:
             seen.add(code)
             existing.append(code)
-    group.tickers = existing[:500]
+    group.tickers = existing[:MAX_UNIVERSE_TICKERS]
     await session.commit()
     await session.refresh(group)
     return _out(group)

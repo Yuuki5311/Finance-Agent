@@ -180,7 +180,7 @@ async def test_logs_llm_call_when_job_id_set():
     factory = async_sessionmaker(engine, expire_on_commit=False)
     try:
         async with factory() as s:
-            user = User(email=f"{uuid.uuid4().hex}@example.com", password_hash="x")
+            user = User(username=f"{uuid.uuid4().hex}@example.com", password_hash="x")
             s.add(user)
             await s.flush()
             job = Job(owner_user_id=user.id, job_type="single_stock_analysis", input_json={})

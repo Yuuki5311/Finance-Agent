@@ -344,7 +344,7 @@ async def _run_one_pipeline(query: str) -> dict[str, Any]:
     far.complete_json = fake_complete_json  # type: ignore[assignment]
 
     async with factory() as s:
-        user = User(email=f"{uuid.uuid4().hex}@eval.local", password_hash="x")
+        user = User(username=f"{uuid.uuid4().hex}@eval.local", password_hash="x")
         s.add(user)
         await s.flush()
         job = Job(

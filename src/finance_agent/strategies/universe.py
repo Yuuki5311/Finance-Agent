@@ -1,6 +1,10 @@
 import re
 import secrets
 
+# Hard ceiling for one custom universe / stock group (≈ the whole A-share market),
+# shared by stock groups, the screen job API and the screen worker.
+MAX_UNIVERSE_TICKERS = 6000
+
 CONNECT_SAMPLE_NOTE = (
     "未指定股票池：已从沪股通与深股通标的中随机抽取 {n} 只进行筛选，结果不代表全市场。"
 )

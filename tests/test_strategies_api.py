@@ -68,7 +68,7 @@ async def factory(monkeypatch):
 
 async def _headers(factory, role="member") -> dict:
     async with factory() as s:
-        u = User(email=f"{uuid.uuid4().hex}@example.com", password_hash=hash_password("password123"), role=role)
+        u = User(username=f"{uuid.uuid4().hex}@example.com", password_hash=hash_password("password123"), role=role)
         s.add(u)
         await s.commit()
         return {"Authorization": f"Bearer {create_access_token(u.id, u.role)}", "user_id": str(u.id)}

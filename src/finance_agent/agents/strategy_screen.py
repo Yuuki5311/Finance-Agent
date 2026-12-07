@@ -14,6 +14,7 @@ from finance_agent.strategies.evaluate import (
 )
 from finance_agent.strategies.universe import (
     CONNECT_SAMPLE_NOTE,
+    MAX_UNIVERSE_TICKERS,
     normalize_tickers,
     sample_connect_universe,
     to_market_ticker,
@@ -112,7 +113,9 @@ async def run_strategy_screen_job(job_id: UUID) -> None:
             tickers = sample_connect_universe(pool, int(input_json.get("sample_size", 100)))
             universe_note = CONNECT_SAMPLE_NOTE.format(n=len(tickers))
         elif universe == "custom":
-            tickers = normalize_tickers(input_json.get("tickers") or [])[:500]
+            tickers = normalize_tickers(input_json.get("tickers") or [])[
+                :MAX_UNIVERSE_TICKERS
+            ]
             group_n = len(input_json.get("stock_group_ids") or [])
             if group_n:
                 universe_note = (

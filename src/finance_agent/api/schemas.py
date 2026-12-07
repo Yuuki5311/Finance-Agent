@@ -5,19 +5,29 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 
+USERNAME_MIN_LENGTH = 3
+USERNAME_MAX_LENGTH = 32
+
+
 class RegisterRequest(BaseModel):
-    email: str = Field(min_length=3, max_length=255, pattern=r"^[^@\s]+@[^@\s]+$")
+    # Length-only rule: no character-class / special-character requirement.
+    username: str = Field(min_length=USERNAME_MIN_LENGTH, max_length=USERNAME_MAX_LENGTH)
     password: str = Field(min_length=8, max_length=72)
+
+    @field_validator("username", mode="before")
+    @classmethod
+    def _strip_username(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
 
 
 class LoginRequest(BaseModel):
-    email: str
+    username: str
     password: str
 
 
 class UserOut(BaseModel):
     id: UUID
-    email: str
+    username: str
     role: str
 
 
@@ -251,3 +261,44 @@ class StockGroupOut(BaseModel):
     ticker_count: int
     created_at: datetime
     updated_at: datetime
+
+
+class LimitUpEntryOut(BaseModel):
+    ticker: str
+    name: str
+    board_count: int
+    display_board: int
+    industry: str = ""
+    has_note: bool = False
+
+
+class LimitUpDayOut(BaseModel):
+    date: str
+    entries: list[LimitUpEntryOut]
+
+
+class LimitUpLadderOut(BaseModel):
+    as_of: str | None
+    days: list[LimitUpDayOut]
+    max_board: int
+    group_id: UUID | None = None
+    synced_tickers: list[str] = Field(default_factory=list)
+
+
+class LimitUpRefreshRequest(BaseModel):
+    days: int = Field(default=15, ge=1, le=30)
+
+
+class LimitUpNoteUpsertRequest(BaseModel):
+    trade_date: date
+    ticker: str = Field(min_length=1, max_length=32)
+    board_count: int = Field(ge=1, le=30)
+    note_text: str = Field(default="", max_length=4000)
+
+
+class LimitUpNoteOut(BaseModel):
+    trade_date: date
+    ticker: str
+    board_count: int
+    note_text: str
+    updated_at: datetime | None = None

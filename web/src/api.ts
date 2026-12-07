@@ -1,5 +1,8 @@
 function defaultApiBase(): string {
-  if (import.meta.env.VITE_API_BASE) return import.meta.env.VITE_API_BASE as string
+  // Allow empty string for same-origin production (Nginx reverse-proxy).
+  if (import.meta.env.VITE_API_BASE !== undefined) {
+    return import.meta.env.VITE_API_BASE as string
+  }
   // Keep page host and API host identical (localhost vs 127.0.0.1) to avoid browser CORS/fetch failures.
   const host = typeof window !== 'undefined' ? window.location.hostname : '127.0.0.1'
   return `http://${host}:8000`
@@ -93,16 +96,16 @@ async function request<T>(path: string, init: RequestInit = {}, token?: string):
   return (await res.json()) as T
 }
 
-export async function login(email: string, password: string): Promise<string> {
+export async function login(username: string, password: string): Promise<string> {
   const data = await request<{ access_token: string }>('/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ username, password }),
   })
   return data.access_token
 }
 
-export async function register(email: string, password: string): Promise<void> {
-  await request('/auth/register', { method: 'POST', body: JSON.stringify({ email, password }) })
+export async function register(username: string, password: string): Promise<void> {
+  await request('/auth/register', { method: 'POST', body: JSON.stringify({ username, password }) })
 }
 
 async function fileToAttachment(file: File): Promise<{
@@ -320,6 +323,75 @@ export function removeStockGroupTickers(
 
 export function deleteStockGroup(token: string, groupId: string): Promise<void> {
   return request<void>(`/stock-groups/${groupId}`, { method: 'DELETE' }, token)
+}
+
+export interface LimitUpEntry {
+  ticker: string
+  name: string
+  board_count: number
+  display_board: number
+  industry: string
+  has_note: boolean
+}
+
+export interface LimitUpDay {
+  date: string
+  entries: LimitUpEntry[]
+}
+
+export interface LimitUpLadder {
+  as_of: string | null
+  days: LimitUpDay[]
+  max_board: number
+  group_id: string | null
+  synced_tickers: string[]
+}
+
+export interface LimitUpNote {
+  trade_date: string
+  ticker: string
+  board_count: number
+  note_text: string
+  updated_at?: string | null
+}
+
+// No `days` => all stored history (rows are never deleted). Pass `days` only to narrow the view.
+export function fetchLimitUpLadder(token: string, days?: number): Promise<LimitUpLadder> {
+  const q = days ? `?days=${days}` : ''
+  return request<LimitUpLadder>(`/limit-up/ladder${q}`, {}, token)
+}
+
+export function refreshLimitUp(token: string, days = 15): Promise<LimitUpLadder> {
+  return request<LimitUpLadder>(
+    '/limit-up/refresh',
+    { method: 'POST', body: JSON.stringify({ days }) },
+    token,
+  )
+}
+
+export function upsertLimitUpNote(
+  token: string,
+  input: {
+    trade_date: string
+    ticker: string
+    board_count: number
+    note_text: string
+  },
+): Promise<LimitUpNote | null> {
+  return request<LimitUpNote | null>(
+    '/limit-up/notes',
+    { method: 'PUT', body: JSON.stringify(input) },
+    token,
+  )
+}
+
+export function getLimitUpNote(
+  token: string,
+  tradeDate: string,
+  ticker: string,
+): Promise<LimitUpNote | null> {
+  const q = new URLSearchParams({ trade_date: tradeDate, ticker })
+  return request<LimitUpNote | null>(`/limit-up/notes?${q}`, {}, token)
 }
 
 export function draftStrategy(token: string, text: string, name?: string): Promise<StrategyDraft> {
