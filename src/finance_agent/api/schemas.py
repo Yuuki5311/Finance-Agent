@@ -302,3 +302,64 @@ class LimitUpNoteOut(BaseModel):
     board_count: int
     note_text: str
     updated_at: datetime | None = None
+
+
+class AdminUserOut(BaseModel):
+    id: UUID
+    username: str
+    role: str
+    is_active: bool
+    created_at: datetime
+    strategy_count: int = 0
+    job_count: int = 0
+    group_count: int = 0
+    last_active_at: datetime | None = None
+
+
+class AdminJobOut(BaseModel):
+    id: UUID
+    owner_user_id: UUID
+    owner_username: str
+    job_type: str
+    status: str
+    created_at: datetime
+    updated_at: datetime
+    error_text: str | None = None
+    summary: dict = Field(default_factory=dict)
+
+
+class AdminJobPage(BaseModel):
+    total: int
+    items: list[AdminJobOut]
+
+
+class ActivityLogOut(BaseModel):
+    id: UUID
+    user_id: UUID | None = None
+    username: str
+    method: str
+    path: str
+    status_code: int
+    label: str
+    detail: dict | None = None
+    created_at: datetime
+
+
+class ActivityLogPage(BaseModel):
+    total: int
+    items: list[ActivityLogOut]
+
+
+class RecentActivityJobOut(BaseModel):
+    id: UUID
+    job_type: str
+    status: str
+    error_text: str | None = None
+
+
+class RecentActivityOut(BaseModel):
+    id: UUID
+    label: str
+    summary: str = ""
+    created_at: datetime
+    job: RecentActivityJobOut | None = None

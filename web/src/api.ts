@@ -424,3 +424,103 @@ export async function createStrategy(
     token,
   )
 }
+
+export interface AdminUser {
+  id: string
+  username: string
+  role: string
+  is_active: boolean
+  created_at: string
+  strategy_count: number
+  job_count: number
+  group_count: number
+  last_active_at: string | null
+}
+
+export interface AdminJob {
+  id: string
+  owner_user_id: string
+  owner_username: string
+  job_type: string
+  status: string
+  created_at: string
+  updated_at: string
+  error_text: string | null
+  summary: {
+    query?: string
+    strategies?: string[]
+    stock_groups?: string[]
+    start?: string
+    end?: string
+    universe?: string | null
+    ticker?: string
+    ticker_count?: number
+    match_count?: number | null
+    scanned?: number | null
+  }
+}
+
+export interface ActivityLogItem {
+  id: string
+  user_id: string | null
+  username: string
+  method: string
+  path: string
+  status_code: number
+  label: string
+  detail: Record<string, unknown> | null
+  created_at: string
+}
+
+export interface Page<T> {
+  total: number
+  items: T[]
+}
+
+export function adminListUsers(token: string): Promise<AdminUser[]> {
+  return request<AdminUser[]>('/admin/users', {}, token)
+}
+
+export function adminListJobs(
+  token: string,
+  opts: { userId?: string; jobType?: string; limit?: number; offset?: number },
+): Promise<Page<AdminJob>> {
+  const q = new URLSearchParams()
+  if (opts.userId) q.set('user_id', opts.userId)
+  if (opts.jobType) q.set('job_type', opts.jobType)
+  q.set('limit', String(opts.limit ?? 50))
+  q.set('offset', String(opts.offset ?? 0))
+  return request<Page<AdminJob>>(`/admin/jobs?${q}`, {}, token)
+}
+
+export function adminListActivity(
+  token: string,
+  opts: { userId?: string; q?: string; limit?: number; offset?: number },
+): Promise<Page<ActivityLogItem>> {
+  const q = new URLSearchParams()
+  if (opts.userId) q.set('user_id', opts.userId)
+  if (opts.q) q.set('q', opts.q)
+  q.set('limit', String(opts.limit ?? 50))
+  q.set('offset', String(opts.offset ?? 0))
+  return request<Page<ActivityLogItem>>(`/admin/activity?${q}`, {}, token)
+}
+
+export function adminUserStrategies(token: string, userId: string): Promise<StrategyListItem[]> {
+  return request<StrategyListItem[]>(`/admin/users/${userId}/strategies`, {}, token)
+}
+
+export function adminUserStockGroups(token: string, userId: string): Promise<StockGroup[]> {
+  return request<StockGroup[]>(`/admin/users/${userId}/stock-groups`, {}, token)
+}
+
+export interface RecentActivity {
+  id: string
+  label: string
+  summary: string
+  created_at: string
+  job: { id: string; job_type: string; status: string; error_text: string | null } | null
+}
+
+export function fetchRecentActivity(token: string, limit = 20): Promise<RecentActivity[]> {
+  return request<RecentActivity[]>(`/activity/recent?limit=${limit}`, {}, token)
+}

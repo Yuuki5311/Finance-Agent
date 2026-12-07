@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import ReactMarkdown from 'react-markdown'
@@ -38,12 +38,16 @@ import type {
   StrategyScreenMatch,
 } from './api'
 import { DEFAULT_STRATEGY_CATEGORY } from './api'
+import ActivityDrawer from './ActivityDrawer'
 import './App.css'
+
+// Loaded on demand: regular users never download the admin code.
+const AdminPanel = lazy(() => import('./AdminPanel'))
 
 const TOKEN_KEY = 'finance_agent_token'
 const POLL_MS = 2000
 
-type AppView = 'hub' | 'strategies' | 'analyze' | 'screen' | 'backtest' | 'limit_up'
+type AppView = 'hub' | 'strategies' | 'analyze' | 'screen' | 'backtest' | 'limit_up' | 'admin'
 
 type LimitUpCellSelection = {
   trade_date: string
@@ -99,6 +103,17 @@ function versionIdsInCategory(strategies: StrategyListItem[], category: string):
   return strategies
     .filter((s) => strategyCategoryOf(s) === category && s.latest_version)
     .map((s) => s.latest_version!.id)
+}
+
+function tokenRole(token: string | null): string | null {
+  if (!token) return null
+  try {
+    const payload = token.split('.')[1] ?? ''
+    const json = atob(payload.replace(/-/g, '+').replace(/_/g, '/'))
+    return (JSON.parse(json) as { role?: string }).role ?? null
+  } catch {
+    return null
+  }
 }
 
 function isoDate(date: Date): string {
@@ -185,6 +200,7 @@ function JobStatusBar({ jobId, status: jobStatus }: { jobId: string; status: str
 export default function App() {
   const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_KEY))
   const [view, setView] = useState<AppView>('hub')
+  const [isAdmin, setIsAdmin] = useState(false)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [authError, setAuthError] = useState('')
@@ -324,6 +340,12 @@ export default function App() {
       void refreshStockGroups(token)
     }
   }, [token, refreshStrategies, refreshStockGroups])
+
+  // 管理员入口：仅当登录令牌里的角色是 admin 时才出现（不发任何额外请求，
+  // 普通用户界面与请求都保持不变；真正的权限校验在服务端）
+  useEffect(() => {
+    setIsAdmin(tokenRole(token) === 'admin')
+  }, [token])
 
   // 进入策略选股时重新拉取股票组：「连板股」由涨停聚焦自动维护，保证勾选到最新数据
   useEffect(() => {
@@ -882,6 +904,7 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      {token && <ActivityDrawer token={token} />}
       {!token ? (
         <>
           <h1 className="brand">Finance Agent</h1>
@@ -963,8 +986,18 @@ export default function App() {
               <span className="hub-entry-title">涨停聚焦</span>
               <span className="hub-entry-desc">连板天梯 · 格子备注 · 同步连板股</span>
             </button>
+            {isAdmin && (
+              <button type="button" className="hub-entry hub-entry-admin" onClick={() => setView('admin')}>
+                <span className="hub-entry-title">管理员后台</span>
+                <span className="hub-entry-desc">所有用户的策略选股、任务与操作日志</span>
+              </button>
+            )}
           </div>
         </>
+      ) : view === 'admin' && isAdmin ? (
+        <Suspense fallback={<div className="panel">加载中…</div>}>
+          <AdminPanel token={token} onBack={() => setView('hub')} />
+        </Suspense>
       ) : view === 'strategies' ? (
         <div className="panel">
           <div className="panel-head">
