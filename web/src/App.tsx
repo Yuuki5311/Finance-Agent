@@ -248,8 +248,8 @@ function InvitesPanel({ token, onBack }: { token: string; onBack: () => void }) 
     <div className="panel">
       <div className="panel-head">
         <h2 className="panel-title">邀请好友</h2>
-        <button type="button" className="btn-ghost" onClick={onBack}>
-          返回主页
+        <button type="button" className="btn-ghost dark" onClick={onBack}>
+          ← 返回主页
         </button>
       </div>
       <p className="page-intro">
