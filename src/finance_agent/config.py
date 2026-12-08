@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     llm_coder_base_url: str = "https://api.deepseek.com"
     llm_coder_model: str = "deepseek-flash"
     llm_coder_api_key: str = ""
+    # Admin low-balance banner when latest USD snapshot is below this.
+    llm_balance_alert_usd: float = 5.0
 
 
 @lru_cache
