@@ -22,13 +22,35 @@ def check(name: str, ok: bool, evidence: str) -> None:
 
 
 async def main() -> int:
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from finance_agent.auth.passwords import hash_password
+    from finance_agent.db.models import User
+    from finance_agent.invites import create_invite
+
     pw = "password123"
     a, b = f"a-{uuid.uuid4().hex[:8]}", f"b-{uuid.uuid4().hex[:8]}"
+    engine = create_async_engine(get_settings().database_url)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    codes: list[str] = []
+    async with factory() as session:
+        host = User(username=f"host-{uuid.uuid4().hex[:8]}", password_hash=hash_password(pw))
+        session.add(host)
+        await session.flush()
+        for _ in (a, b):
+            invite = await create_invite(session, created_by=host.id)
+            codes.append(invite.code)
+        await session.commit()
+    await engine.dispose()
+
     async with httpx.AsyncClient(base_url=BASE, timeout=30) as c:
         tokens = {}
         ok = True
-        for username in (a, b):
-            r = await c.post("/auth/register", json={"username": username, "password": pw})
+        for username, code in zip((a, b), codes, strict=True):
+            r = await c.post(
+                "/auth/register",
+                json={"username": username, "password": pw, "invite_code": code},
+            )
             ok &= r.status_code == 201
             r = await c.post("/auth/login", json={"username": username, "password": pw})
             ok &= r.status_code == 200

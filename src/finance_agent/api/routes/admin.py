@@ -18,6 +18,8 @@ from finance_agent.api.schemas import (
     AdminDailyPoint,
     AdminJobOut,
     AdminJobPage,
+    AdminInviteOut,
+    AdminInvitePage,
     AdminLlmBalanceOut,
     AdminLlmBalanceSnapshotOut,
     AdminLlmBucket,
@@ -40,6 +42,7 @@ from finance_agent.clock import SHANGHAI
 from finance_agent.config import get_settings
 from finance_agent.db.models import (
     ActivityLog,
+    InviteCode,
     Job,
     LlmBalanceSnapshot,
     LlmCallLog,
@@ -889,3 +892,53 @@ async def refresh_llm_balance_admin(session: AsyncSession = Depends(get_session)
             status.HTTP_502_BAD_GATEWAY, f"DeepSeek balance fetch failed: {exc}"
         ) from exc
     return _balance_out(snap)
+
+
+def _invite_status(row: InviteCode) -> str:
+    if row.revoked_at is not None:
+        return "revoked"
+    if row.used_at is not None or row.used_by is not None:
+        return "used"
+    return "available"
+
+
+@router.get("/invites", response_model=AdminInvitePage)
+async def admin_list_invites(
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    session: AsyncSession = Depends(get_session),
+):
+    total = await session.scalar(select(func.count()).select_from(InviteCode)) or 0
+    rows = (
+        (
+            await session.execute(
+                select(InviteCode).order_by(InviteCode.created_at.desc()).offset(offset).limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    user_ids = {r.created_by for r in rows} | {r.used_by for r in rows if r.used_by}
+    names: dict[UUID, str] = {}
+    if user_ids:
+        for u in (
+            await session.execute(select(User).where(User.id.in_(user_ids)))
+        ).scalars():
+            names[u.id] = u.username
+    items = [
+        AdminInviteOut(
+            id=r.id,
+            code=r.code,
+            created_by=r.created_by,
+            created_by_username=names.get(r.created_by, "—"),
+            created_at=r.created_at,
+            used_by=r.used_by,
+            used_by_username=names.get(r.used_by) if r.used_by else None,
+            used_at=r.used_at,
+            revoked_at=r.revoked_at,
+            note=r.note,
+            status=_invite_status(r),
+        )
+        for r in rows
+    ]
+    return AdminInvitePage(total=int(total), items=items)

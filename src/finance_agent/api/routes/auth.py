@@ -14,6 +14,7 @@ from finance_agent.auth.passwords import hash_password, verify_password
 from finance_agent.auth.tokens import create_access_token
 from finance_agent.db.models import User
 from finance_agent.db.session import get_session
+from finance_agent.invites import InviteError, redeem_invite
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -31,11 +32,17 @@ async def register(body: RegisterRequest, session: AsyncSession = Depends(get_se
     user = User(username=username, password_hash=hash_password(body.password), role="member")
     session.add(user)
     try:
+        await session.flush()
+        await redeem_invite(session, raw_code=body.invite_code, user_id=user.id)
+        out = UserOut(id=user.id, username=user.username, role=user.role)
         await session.commit()
+    except InviteError as exc:
+        await session.rollback()
+        raise HTTPException(exc.status_code, exc.message) from exc
     except IntegrityError:
         await session.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "Username already registered")
-    return UserOut(id=user.id, username=user.username, role=user.role)
+    return out
 
 
 @router.post("/login", response_model=TokenResponse)

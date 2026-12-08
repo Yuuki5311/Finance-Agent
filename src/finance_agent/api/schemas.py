@@ -13,11 +13,60 @@ class RegisterRequest(BaseModel):
     # Length-only rule: no character-class / special-character requirement.
     username: str = Field(min_length=USERNAME_MIN_LENGTH, max_length=USERNAME_MAX_LENGTH)
     password: str = Field(min_length=8, max_length=72)
+    invite_code: str = Field(min_length=1, max_length=32)
 
     @field_validator("username", mode="before")
     @classmethod
     def _strip_username(cls, value: object) -> object:
         return value.strip() if isinstance(value, str) else value
+
+    @field_validator("invite_code", mode="before")
+    @classmethod
+    def _normalize_invite(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip().upper()
+        return value
+
+
+class InviteCreateRequest(BaseModel):
+    note: str | None = Field(default=None, max_length=128)
+
+
+class InviteOut(BaseModel):
+    id: UUID
+    code: str
+    created_at: datetime
+    used_at: datetime | None = None
+    used_by: UUID | None = None
+    revoked_at: datetime | None = None
+    note: str | None = None
+    status: str  # available | used | revoked
+
+
+class InviteListOut(BaseModel):
+    month_quota: int
+    month_used: int
+    month_remaining: int
+    items: list[InviteOut]
+
+
+class AdminInviteOut(BaseModel):
+    id: UUID
+    code: str
+    created_by: UUID
+    created_by_username: str
+    created_at: datetime
+    used_by: UUID | None = None
+    used_by_username: str | None = None
+    used_at: datetime | None = None
+    revoked_at: datetime | None = None
+    note: str | None = None
+    status: str
+
+
+class AdminInvitePage(BaseModel):
+    total: int
+    items: list[AdminInviteOut]
 
 
 class LoginRequest(BaseModel):

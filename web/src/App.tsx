@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import ReactMarkdown from 'react-markdown'
 import {
+  createInvite,
   createSingleStockJob,
   createStockGroup,
   createStrategy,
@@ -17,15 +18,18 @@ import {
   getJob,
   getLimitUpNote,
   getReport,
+  listInvites,
   listStockGroups,
   listStrategies,
   listStrategyCategories,
   patchStockGroup,
   patchStrategy,
   refreshLimitUp,
+  revokeInvite,
   upsertLimitUpNote,
 } from './api'
 import type {
+  InviteList,
   LimitUpEntry,
   LimitUpLadder,
   Report,
@@ -41,7 +45,7 @@ import './App.css'
 
 const POLL_MS = 2000
 
-type AppView = 'hub' | 'strategies' | 'analyze' | 'screen' | 'backtest' | 'limit_up'
+type AppView = 'hub' | 'strategies' | 'analyze' | 'screen' | 'backtest' | 'limit_up' | 'invites'
 
 type LimitUpCellSelection = {
   trade_date: string
@@ -176,6 +180,133 @@ function JobStatusBar({ jobId, status: jobStatus }: { jobId: string; status: str
       <span className="job-id" title={jobId}>
         任务 {shortId}
       </span>
+    </div>
+  )
+}
+
+const INVITE_STATUS: Record<string, string> = {
+  available: '未使用',
+  used: '已使用',
+  revoked: '已作废',
+}
+
+function InvitesPanel({ token, onBack }: { token: string; onBack: () => void }) {
+  const [data, setData] = useState<InviteList | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [copied, setCopied] = useState('')
+
+  const load = useCallback(async () => {
+    const list = await listInvites(token)
+    setData(list)
+    setError('')
+  }, [token])
+
+  useEffect(() => {
+    let cancelled = false
+    load().catch((e: Error) => !cancelled && setError(e.message))
+    return () => {
+      cancelled = true
+    }
+  }, [load])
+
+  const onCreate = async () => {
+    setBusy(true)
+    try {
+      await createInvite(token)
+      await load()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const onRevoke = async (id: string) => {
+    setBusy(true)
+    try {
+      await revokeInvite(token, id)
+      await load()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const onCopy = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(code)
+      setCopied(code)
+      setTimeout(() => setCopied(''), 1500)
+    } catch {
+      setError('复制失败，请手动选择邀请码')
+    }
+  }
+
+  return (
+    <div className="panel">
+      <div className="panel-head">
+        <h2 className="panel-title">邀请好友</h2>
+        <button type="button" className="btn-ghost" onClick={onBack}>
+          返回主页
+        </button>
+      </div>
+      <p className="page-intro">
+        生成一次性邀请码发给朋友。对方注册时填写该码。本月额度按上海自然月计算。
+      </p>
+      {error && <p className="msg-error">{error}</p>}
+      {!data ? (
+        <p className="empty-state">加载中…</p>
+      ) : (
+        <>
+          <div className="invite-quota">
+            <span>
+              本月已生成 {data.month_used} / {data.month_quota}，剩余 {data.month_remaining}
+            </span>
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={busy || data.month_remaining <= 0}
+              onClick={onCreate}
+            >
+              生成邀请码
+            </button>
+          </div>
+          {data.items.length === 0 ? (
+            <p className="empty-state">还没有邀请码</p>
+          ) : (
+            <ul className="invite-list">
+              {data.items.map((it) => (
+                <li key={it.id} className={`invite-row invite-${it.status}`}>
+                  <code className="invite-code">{it.code}</code>
+                  <span className="invite-meta">
+                    {INVITE_STATUS[it.status] ?? it.status}
+                    {it.note ? ` · ${it.note}` : ''}
+                  </span>
+                  <div className="invite-actions">
+                    {it.status === 'available' && (
+                      <>
+                        <button type="button" className="btn-secondary" onClick={() => onCopy(it.code)}>
+                          {copied === it.code ? '已复制' : '复制'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          disabled={busy}
+                          onClick={() => onRevoke(it.id)}
+                        >
+                          作废
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
     </div>
   )
 }
@@ -923,8 +1054,14 @@ export default function App({ token, onLogout }: { token: string; onLogout: () =
               <span className="hub-entry-title">涨停聚焦</span>
               <span className="hub-entry-desc">连板天梯 · 格子备注 · 同步连板股</span>
             </button>
+            <button type="button" className="hub-entry" onClick={() => setView('invites')}>
+              <span className="hub-entry-title">邀请好友</span>
+              <span className="hub-entry-desc">生成一次性邀请码，每月最多 5 个</span>
+            </button>
           </div>
         </>
+      ) : view === 'invites' ? (
+        <InvitesPanel token={token} onBack={() => setView('hub')} />
       ) : view === 'strategies' ? (
         <div className="panel">
           <div className="panel-head">

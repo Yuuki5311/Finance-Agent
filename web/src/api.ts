@@ -104,8 +104,63 @@ export async function login(username: string, password: string): Promise<string>
   return data.access_token
 }
 
-export async function register(username: string, password: string): Promise<void> {
-  await request('/auth/register', { method: 'POST', body: JSON.stringify({ username, password }) })
+export async function register(username: string, password: string, inviteCode: string): Promise<void> {
+  await request('/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({ username, password, invite_code: inviteCode }),
+  })
+}
+
+export interface InviteItem {
+  id: string
+  code: string
+  created_at: string
+  used_at: string | null
+  used_by: string | null
+  revoked_at: string | null
+  note: string | null
+  status: 'available' | 'used' | 'revoked' | string
+}
+
+export interface InviteList {
+  month_quota: number
+  month_used: number
+  month_remaining: number
+  items: InviteItem[]
+}
+
+export interface AdminInviteItem {
+  id: string
+  code: string
+  created_by: string
+  created_by_username: string
+  created_at: string
+  used_by: string | null
+  used_by_username: string | null
+  used_at: string | null
+  revoked_at: string | null
+  note: string | null
+  status: string
+}
+
+export function listInvites(token: string): Promise<InviteList> {
+  return request<InviteList>('/invites', {}, token)
+}
+
+export function createInvite(token: string, note?: string): Promise<InviteItem> {
+  return request<InviteItem>('/invites', { method: 'POST', body: JSON.stringify({ note: note || null }) }, token)
+}
+
+export function revokeInvite(token: string, id: string): Promise<InviteItem> {
+  return request<InviteItem>(`/invites/${id}/revoke`, { method: 'POST' }, token)
+}
+
+export function adminListInvites(
+  token: string,
+  limit = 50,
+  offset = 0,
+): Promise<{ total: number; items: AdminInviteItem[] }> {
+  return request(`/admin/invites?limit=${limit}&offset=${offset}`, {}, token)
 }
 
 async function fileToAttachment(file: File): Promise<{

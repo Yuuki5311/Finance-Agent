@@ -7,6 +7,7 @@ import './App.css'
 export default function LoginScreen({ onLoggedIn }: { onLoggedIn: (token: string, username: string) => void }) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [inviteCode, setInviteCode] = useState('')
   const [authError, setAuthError] = useState('')
   const [authInfo, setAuthInfo] = useState('')
 
@@ -26,7 +27,7 @@ export default function LoginScreen({ onLoggedIn }: { onLoggedIn: (token: string
     setAuthError('')
     setAuthInfo('')
     try {
-      await register(username.trim(), password)
+      await register(username.trim(), password, inviteCode.trim())
       setAuthInfo('注册成功，请登录')
     } catch (err) {
       setAuthError((err as Error).message)
@@ -62,6 +63,17 @@ export default function LoginScreen({ onLoggedIn }: { onLoggedIn: (token: string
               required
             />
           </label>
+          <label className="field">
+            邀请码（仅注册需要）
+            <input
+              type="text"
+              placeholder="由已有用户生成的一次性邀请码"
+              autoComplete="off"
+              value={inviteCode}
+              onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+              maxLength={32}
+            />
+          </label>
           <div className="auth-actions">
             <button type="submit" className="btn-primary">
               登录
@@ -70,6 +82,7 @@ export default function LoginScreen({ onLoggedIn }: { onLoggedIn: (token: string
               注册
             </button>
           </div>
+          <p className="auth-hint">本站为邀请制：没有有效邀请码无法注册。</p>
           {authError && <p className="msg-error">{authError}</p>}
           {authInfo && <p className="msg-ok">{authInfo}</p>}
         </form>

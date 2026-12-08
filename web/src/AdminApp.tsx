@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   adminListActivity,
+  adminListInvites,
   adminListJobs,
   adminLlmBalance,
   adminLlmBalanceRefresh,
@@ -14,6 +15,7 @@ import {
 import type {
   ActivityLogItem,
   AdminCountItem,
+  AdminInviteItem,
   AdminJob,
   AdminLlmBalance,
   AdminLlmCost,
@@ -27,15 +29,22 @@ import type {
 import JobResult, { JOB_TYPE_LABEL, STATUS_LABEL } from './JobResult'
 import './admin.css'
 
-type Module = 'overview' | 'users' | 'screen' | 'cost' | 'logs'
+type Module = 'overview' | 'users' | 'screen' | 'cost' | 'invites' | 'logs'
 
 const NAV: { id: Module; label: string; hint: string; icon: string }[] = [
   { id: 'overview', label: '数据总览', hint: '平台活跃与功能使用', icon: '◧' },
   { id: 'users', label: '用户活跃', hint: '每位用户的活跃与操作', icon: '◉' },
   { id: 'screen', label: '策略选股', hint: '各用户名下的策略', icon: '◈' },
   { id: 'cost', label: 'API 开支', hint: 'DeepSeek 费用与余额', icon: '◇' },
+  { id: 'invites', label: '邀请记录', hint: '全部邀请码与使用情况', icon: '◎' },
   { id: 'logs', label: '操作日志', hint: '全部操作明细', icon: '≡' },
 ]
+
+const INVITE_STATUS_LABEL: Record<string, string> = {
+  available: '未使用',
+  used: '已使用',
+  revoked: '已作废',
+}
 
 function fmtUsd(n: number | null | undefined): string {
   if (n == null || Number.isNaN(n)) return '—'
@@ -1137,6 +1146,83 @@ function CostModule({ token, days, onDays }: { token: string; days: number; onDa
   )
 }
 
+// ---------------------------------------------------------------- 邀请记录
+
+function InvitesModule({ token }: { token: string }) {
+  const [items, setItems] = useState<AdminInviteItem[]>([])
+  const [total, setTotal] = useState(0)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+
+  const load = useCallback(
+    async (append: boolean) => {
+      setLoading(true)
+      try {
+        const page = await adminListInvites(token, PAGE, append ? items.length : 0)
+        setTotal(page.total)
+        setItems((prev) => (append ? [...prev, ...page.items] : page.items))
+        setError('')
+      } catch (e) {
+        setError((e as Error).message)
+      } finally {
+        setLoading(false)
+      }
+    },
+    [token, items.length],
+  )
+
+  useEffect(() => {
+    void load(false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token])
+
+  return (
+    <>
+      <div className="ad-head">
+        <div>
+          <h2>邀请记录</h2>
+          <p className="ad-muted">全站邀请码：谁生成、谁使用、是否作废。</p>
+        </div>
+      </div>
+      {error && <p className="ad-error">{error}</p>}
+      <section className="ad-card">
+        <table className="ad-table">
+          <thead>
+            <tr>
+              <th>邀请码</th>
+              <th>状态</th>
+              <th>生成者</th>
+              <th>使用者</th>
+              <th>生成时间</th>
+              <th>备注</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((it) => (
+              <tr key={it.id}>
+                <td>
+                  <code>{it.code}</code>
+                </td>
+                <td>{INVITE_STATUS_LABEL[it.status] ?? it.status}</td>
+                <td>{it.created_by_username}</td>
+                <td>{it.used_by_username ?? '—'}</td>
+                <td>{fmtTime(it.created_at)}</td>
+                <td>{it.note ?? '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {items.length === 0 && !loading && <p className="ad-muted">暂无邀请码</p>}
+        {items.length < total && (
+          <button type="button" className="ad-btn" disabled={loading} onClick={() => void load(true)}>
+            {loading ? '加载中…' : '显示更多'}
+          </button>
+        )}
+      </section>
+    </>
+  )
+}
+
 // ---------------------------------------------------------------- 操作日志
 
 function LogsModule({ token, onOpenJob }: { token: string; onOpenJob: (id: string) => void }) {
@@ -1317,6 +1403,7 @@ export default function AdminApp({ token, username, onLogout }: { token: string;
         {module === 'users' && <UsersModule token={token} days={days} onDays={setDays} onOpenJob={setJobId} />}
         {module === 'screen' && <ScreenModule token={token} onOpenJob={setJobId} />}
         {module === 'cost' && <CostModule token={token} days={days} onDays={setDays} />}
+        {module === 'invites' && <InvitesModule token={token} />}
         {module === 'logs' && <LogsModule token={token} onOpenJob={setJobId} />}
       </main>
       {jobId && <JobModal token={token} jobId={jobId} onClose={closeJob} />}

@@ -8,6 +8,7 @@ from finance_agent.api.routes import (
     admin,
     auth,
     health,
+    invites,
     jobs,
     limit_up,
     my_activity,
@@ -37,6 +38,7 @@ app.add_middleware(
 
 app.include_router(health.router)
 app.include_router(auth.router)
+app.include_router(invites.router)
 app.include_router(jobs.router)
 app.include_router(strategies.router)
 app.include_router(stock_groups.router)
