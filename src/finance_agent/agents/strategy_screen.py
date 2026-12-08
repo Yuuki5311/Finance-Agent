@@ -12,6 +12,11 @@ from finance_agent.strategies.evaluate import (
     max_entry_lookback,
     scan_strategies_in_range,
 )
+from finance_agent.strategies.screen_notes import (
+    SCREEN_NOTES_STRATEGY_ID,
+    apply_hard_filters,
+    compile_screen_notes,
+)
 from finance_agent.strategies.universe import (
     CONNECT_SAMPLE_NOTE,
     MAX_UNIVERSE_TICKERS,
@@ -56,6 +61,27 @@ def _report_markdown(result: dict) -> str:
     lines: list[str] = []
     if result.get("universe_note"):
         lines.extend([result["universe_note"], ""])
+    notes_plan = result.get("notes_plan") or {}
+    if notes_plan.get("source_text"):
+        lines.extend(["## 补充说明采纳情况", ""])
+        applied = notes_plan.get("applied_summaries") or []
+        if applied:
+            lines.append("### 已纳入筛选")
+            for item in applied:
+                lines.append(f"- {item}")
+            lines.append("")
+        narrative = notes_plan.get("narrative") or []
+        if narrative:
+            lines.append("### 主观说明（未参与筛选）")
+            for item in narrative:
+                lines.append(f"- {item}")
+            lines.append("")
+        unparsed = notes_plan.get("unparsed") or []
+        if unparsed:
+            lines.append("### 未能结构化（未参与筛选）")
+            for item in unparsed:
+                lines.append(f"- {item}")
+            lines.append("")
     lines.extend(
         [
             "# 多策略选股结果",
@@ -105,6 +131,19 @@ async def run_strategy_screen_job(job_id: UUID) -> None:
             for version_id in version_ids
         }
 
+        notes_text = str(input_json.get("notes") or "").strip()
+        notes_plan = await compile_screen_notes(
+            notes_text,
+            job_id=job_id,
+            user_id=job.owner_user_id,
+        )
+        scan_rules = dict(rules_by_id)
+        if notes_plan.extra_entry:
+            scan_rules[SCREEN_NOTES_STRATEGY_ID] = StrategyRules(
+                entry=notes_plan.extra_entry,
+                source_text=notes_text,
+            )
+
         service = get_data_service()
         universe = input_json.get("universe") or "connect_sample"
         universe_note = None
@@ -127,14 +166,14 @@ async def run_strategy_screen_job(job_id: UUID) -> None:
         elif universe == "all_a":
             exclude_st = any(
                 rules.universe_hints.exclude_st for rules in rules_by_id.values()
-            )
+            ) or bool(notes_plan.hard_filters.exclude_st)
             tickers = await service.list_a_share_universe(exclude_st=exclude_st)
         else:
             raise ValueError(f"Unsupported universe: {universe}")
 
         start = str(input_json["start"])
         end = str(input_json["end"])
-        lookback = max_entry_lookback(list(rules_by_id.values()))
+        lookback = max_entry_lookback(list(scan_rules.values()))
         fetch_start = (
             date.fromisoformat(start) - timedelta(days=lookback * 3)
         ).isoformat()
@@ -146,6 +185,8 @@ async def run_strategy_screen_job(job_id: UUID) -> None:
             "errors": [],
             "scanned": 0,
             "progress": {"done": 0, "total": len(tickers)},
+            "notes": notes_text or None,
+            "notes_plan": notes_plan.model_dump(mode="json"),
         }
 
         for index, ticker in enumerate(tickers, start=1):
@@ -157,7 +198,18 @@ async def run_strategy_screen_job(job_id: UUID) -> None:
                     bar.model_dump() if hasattr(bar, "model_dump") else dict(bar)
                     for bar in bars_result.bars
                 ]
-                scan = scan_strategies_in_range(rules_by_id, bars, start, end)
+                ok_hard, hard_reason = apply_hard_filters(
+                    ticker=ticker,
+                    bars=bars,
+                    filters=notes_plan.hard_filters,
+                )
+                if not ok_hard:
+                    result["scanned"] = index
+                    result["progress"] = {"done": index, "total": len(tickers)}
+                    if index % _PROGRESS_COMMIT_INTERVAL == 0:
+                        await _save_progress(job_id, result)
+                    continue
+                scan = scan_strategies_in_range(scan_rules, bars, start, end)
                 if scan["hit_dates"]:
                     per_strategy = [
                         {
@@ -179,6 +231,7 @@ async def run_strategy_screen_job(job_id: UUID) -> None:
                             "ticker": ticker,
                             "hit_dates": scan["hit_dates"],
                             "per_strategy": per_strategy,
+                            "hard_filter_note": hard_reason or None,
                         }
                     )
             except Exception as exc:

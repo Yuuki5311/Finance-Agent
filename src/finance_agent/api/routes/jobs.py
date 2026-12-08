@@ -234,6 +234,7 @@ async def create_strategy_screen_job(
             "tickers": tickers,
             "stock_group_ids": [str(gid) for gid in stock_group_ids] or None,
             "sample_size": body.sample_size,
+            "notes": (body.notes or "").strip() or None,
         },
         strategy_version_id=body.strategy_version_ids[0],
     )
@@ -277,6 +278,7 @@ async def get_job(
             "match_count": len(matches),
             "scanned": result.get("scanned"),
             "progress": result.get("progress"),
+            "notes_plan": result.get("notes_plan"),
         }
     elif job.job_type == "strategy_backtest":
         metrics = result.get("metrics") or {}

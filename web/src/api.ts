@@ -29,6 +29,12 @@ export interface JobResultSummary {
   match_count?: number
   scanned?: number | null
   progress?: { done: number; total: number } | null
+  notes_plan?: {
+    source_text?: string
+    applied_summaries?: string[]
+    narrative?: string[]
+    unparsed?: string[]
+  } | null
   strategy_direction?: string | null
   strategy_return?: number | null
   buy_hold_direction?: string | null
@@ -293,6 +299,7 @@ export interface StrategyScreenJobInput {
   tickers?: string[]
   stockGroupIds?: string[]
   sampleSize?: number
+  notes?: string
 }
 
 export interface StockGroup {
@@ -318,6 +325,7 @@ export async function createStrategyScreenJob(token: string, input: StrategyScre
         tickers: input.tickers,
         stock_group_ids: input.stockGroupIds,
         sample_size: input.sampleSize,
+        notes: input.notes?.trim() || undefined,
       }),
     },
     token,

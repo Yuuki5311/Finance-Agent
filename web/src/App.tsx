@@ -30,6 +30,7 @@ import {
 } from './api'
 import type {
   InviteList,
+  JobResultSummary,
   LimitUpEntry,
   LimitUpLadder,
   Report,
@@ -331,6 +332,8 @@ export default function App({ token, onLogout }: { token: string; onLogout: () =
   const [screenStart, setScreenStart] = useState(initialStartDate)
   const [screenEnd, setScreenEnd] = useState(() => isoDate(new Date()))
   const [screenUniverse, setScreenUniverse] = useState<'connect_sample' | 'custom' | 'all_a'>('connect_sample')
+  const [screenNotes, setScreenNotes] = useState('')
+  const [screenNotesPlan, setScreenNotesPlan] = useState<JobResultSummary['notes_plan']>(null)
   const [customTickers, setCustomTickers] = useState('')
   const [stockGroups, setStockGroups] = useState<StockGroup[]>([])
   const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([])
@@ -741,6 +744,7 @@ export default function App({ token, onLogout }: { token: string; onLogout: () =
     setScreenError('')
     setScreenReport(null)
     setScreenMatches([])
+    setScreenNotesPlan(null)
     setUniverseNote('')
     setScreenStatus('queued')
     try {
@@ -754,6 +758,7 @@ export default function App({ token, onLogout }: { token: string; onLogout: () =
             ? customTickers.split(/[\s,，;；]+/).filter(Boolean)
             : undefined,
         stockGroupIds: screenUniverse === 'custom' ? selectedGroupIds : undefined,
+        notes: screenNotes,
       })
       setScreenJobId(id)
       screenTimer.current = window.setInterval(async () => {
@@ -763,6 +768,7 @@ export default function App({ token, onLogout }: { token: string; onLogout: () =
           const note = job.result_summary?.universe_note
           setUniverseNote(note ?? '')
           setScreenMatches(job.result_summary?.matches ?? [])
+          setScreenNotesPlan(job.result_summary?.notes_plan ?? null)
           if (job.status === 'succeeded') {
             stopScreenPolling()
             setScreenReport(await getReport(token, id))
@@ -1435,6 +1441,7 @@ export default function App({ token, onLogout }: { token: string; onLogout: () =
           </div>
           <p className="page-intro">
             按分类勾选策略与日期区间筛选股票池；点击分类名展开详情，勾选分类即选中该类全部策略（AND）。
+            补充说明中能量化的条件会编译后参与筛选，主观表述只作备注。
           </p>
           <form className="section-block form-block" onSubmit={onScreenSubmit}>
             <fieldset className="fieldset">
@@ -1839,6 +1846,16 @@ export default function App({ token, onLogout }: { token: string; onLogout: () =
                 </div>
               )}
             </fieldset>
+            <label className="field">
+              补充说明（可选）
+              <textarea
+                rows={3}
+                placeholder="能量化条件会纳入筛选，例如：排除ST；收盘价大于10。主观表述（如情绪好、逻辑顺）只作备注，不参与入选。"
+                value={screenNotes}
+                onChange={(e) => setScreenNotes(e.target.value)}
+                maxLength={4000}
+              />
+            </label>
             <div className="row">
               <button
                 type="submit"
@@ -1859,12 +1876,49 @@ export default function App({ token, onLogout }: { token: string; onLogout: () =
           </form>
           {screenJobId && <JobStatusBar jobId={screenJobId} status={screenStatus} />}
           {screenError && <p className="msg-error">{screenError}</p>}
-          {(universeNote || screenReport) && (
+          {(universeNote || screenReport || screenNotesPlan?.source_text) && (
             <section className="result-block stack">
               {universeNote && (
                 <p className="note-banner" role="status">
                   {universeNote}
                 </p>
+              )}
+              {screenNotesPlan?.source_text && (
+                <div className="notes-plan">
+                  <h3 className="panel-title section">补充说明采纳情况</h3>
+                  {(screenNotesPlan.applied_summaries?.length ?? 0) > 0 ? (
+                    <>
+                      <p className="muted tiny">已纳入筛选</p>
+                      <ul>
+                        {screenNotesPlan.applied_summaries!.map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </>
+                  ) : (
+                    <p className="muted tiny">没有可结构化的硬条件被纳入筛选。</p>
+                  )}
+                  {(screenNotesPlan.narrative?.length ?? 0) > 0 && (
+                    <>
+                      <p className="muted tiny">主观说明（未参与筛选）</p>
+                      <ul>
+                        {screenNotesPlan.narrative!.map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                  {(screenNotesPlan.unparsed?.length ?? 0) > 0 && (
+                    <>
+                      <p className="muted tiny">未能结构化（未参与筛选）</p>
+                      <ul>
+                        {screenNotesPlan.unparsed!.map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                </div>
               )}
               {screenReport && (
                 <>

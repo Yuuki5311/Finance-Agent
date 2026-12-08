@@ -168,6 +168,11 @@ class StrategyScreenJobRequest(BaseModel):
     tickers: list[str] | None = None
     stock_group_ids: list[UUID] | None = None
     sample_size: int = Field(default=100, ge=1, le=500)
+    notes: str | None = Field(
+        default=None,
+        max_length=4000,
+        description="Optional free-text screening notes; quantitative parts become hard filters",
+    )
 
     @field_validator("universe", mode="before")
     @classmethod
