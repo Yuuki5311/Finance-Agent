@@ -5,7 +5,10 @@ from uuid import UUID
 
 from finance_agent.agents.state import SingleStockState
 from finance_agent.llm.gateway import LlmRoute, complete_json
-from finance_agent.strategies.universe import try_normalize_market_ticker
+from finance_agent.strategies.universe import (
+    resolve_market_ticker_from_query,
+    try_normalize_market_ticker,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +20,10 @@ INTENT_SCHEMA = {
     "properties": {
         "ticker": {
             "type": "string",
-            "description": "A-share 6-digit code like 600000 (exchange suffix optional)",
+            "description": (
+                "A-share 6-digit code like 600000 (preferred), or the exact security "
+                "short name if the code is unknown"
+            ),
         },
         "as_of": {"type": "string", "description": "YYYY-MM-DD analysis date, or empty"},
         "focus": {"type": "string"},
@@ -27,8 +33,9 @@ INTENT_SCHEMA = {
 
 _SYSTEM = (
     "You extract the stock analysis intent from a user query about a China A-share. "
-    "Return the ticker as a bare 6-digit code (preferred) or NNNNNN.SH/SZ, an optional as_of date "
-    "(YYYY-MM-DD, empty if unspecified) and a short focus phrase."
+    "Prefer returning the ticker as a bare 6-digit code (or NNNNNN.SH/SZ). "
+    "If only a Chinese security name is present, return that exact short name as ticker. "
+    "Also return an optional as_of date (YYYY-MM-DD, empty if unspecified) and a short focus phrase."
 )
 
 
@@ -42,6 +49,8 @@ def _regex_parse(query: str) -> dict:
     m = _CODE_RE.search(query)
     if m:
         ticker = normalize_intent_ticker(m.group(1))
+    if not ticker:
+        ticker = resolve_market_ticker_from_query(query)
     d = _DATE_RE.search(query)
     return {
         "ticker": ticker,
@@ -65,7 +74,11 @@ async def parse_intent(state: SingleStockState) -> dict:
             job_id=UUID(state["job_id"]) if state.get("job_id") else None,
             feature="单标分析",
         )
-        ticker = normalize_intent_ticker(str(raw.get("ticker", "")).strip())
+        raw_ticker = str(raw.get("ticker", "")).strip()
+        # Accept bare/suffixed codes, or a Chinese short name from the LLM.
+        ticker = normalize_intent_ticker(raw_ticker) or resolve_market_ticker_from_query(
+            raw_ticker or parse_input
+        )
         if ticker:
             intent = {
                 "ticker": ticker,
@@ -74,17 +87,21 @@ async def parse_intent(state: SingleStockState) -> dict:
             }
         else:
             logger.warning(
-                "LLM returned unusable ticker %r; falling back to regex",
+                "LLM returned unusable ticker %r; falling back to regex/name catalog",
                 raw.get("ticker"),
             )
     except Exception as exc:  # noqa: BLE001 - LLM unavailable/misconfigured -> deterministic parser
-        logger.info("LLM intent parsing unavailable (%s); using regex parser", exc)
+        logger.info("LLM intent parsing unavailable (%s); using regex/name parser", exc)
 
     if intent is None:
         intent = _regex_parse(parse_input)
     if not intent["ticker"]:
+        # Last resort: name catalog against the full user query (no LLM).
+        intent["ticker"] = resolve_market_ticker_from_query(parse_input)
+    if not intent["ticker"]:
         raise ValueError(
-            f"Could not identify an A-share ticker (e.g. 600000 or 003010) in query: {query!r}"
+            "无法识别 A 股代码或名称。请使用 6 位代码（如 600381）或准确证券简称"
+            f"（如 青海春天）。原始问题: {query!r}"
         )
 
     as_of = intent["as_of"] if _DATE_RE.fullmatch(intent["as_of"]) else ""

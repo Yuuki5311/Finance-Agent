@@ -128,7 +128,7 @@ class StrategyBacktestJobRequest(BaseModel):
             return normalize_market_ticker(value)
         except ValueError as exc:
             raise ValueError(
-                "ticker must be a 6-digit A-share code (e.g. 600000); exchange suffix optional"
+                "ticker 须为 6 位 A 股代码（如 600381）或准确证券简称（如 青海春天）"
             ) from exc
 
     @model_validator(mode="after")

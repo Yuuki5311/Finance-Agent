@@ -157,7 +157,7 @@ async def test_job_fails_without_ticker(factory, monkeypatch):
     await run_single_stock_job(job_id)
     snap, job = await _snapshot_and_job(factory, job_id)
     assert job.status == "failed"
-    assert "ticker" in job.error_text
+    assert "无法识别" in job.error_text or "ticker" in job.error_text.lower()
     assert snap is None
 
 

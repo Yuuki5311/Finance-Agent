@@ -54,7 +54,7 @@ def test_normalize_market_ticker_accepts_bare_and_suffixed():
     assert normalize_market_ticker("600000") == "600000.SH"
     assert normalize_market_ticker("003010") == "003010.SZ"
     assert normalize_market_ticker("002351.SH") == "002351.SZ"
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="无法识别"):
         normalize_market_ticker("bad")
 
 

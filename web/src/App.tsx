@@ -1356,7 +1356,7 @@ export default function App({ token, onLogout }: { token: string; onLogout: () =
             <textarea
               className="query-main"
               rows={4}
-              placeholder="例如：分析 600000 是否适合投资，偏长线还是短线？"
+              placeholder="例如：分析 600381 / 青海春天 上涨逻辑，偏长线还是短线？"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -1706,7 +1706,7 @@ export default function App({ token, onLogout }: { token: string; onLogout: () =
                           <input
                             value={groupAddInput}
                             onChange={(e) => setGroupAddInput(e.target.value)}
-                            placeholder="输入 6 位代码，逗号/空格/换行分隔"
+                            placeholder="代码或名称，逗号/空格/换行分隔（如 600381、青海春天）"
                           />
                           <button
                             type="button"
@@ -1823,7 +1823,7 @@ export default function App({ token, onLogout }: { token: string; onLogout: () =
                     补充股票（可选）
                     <textarea
                       rows={2}
-                      placeholder="额外 6 位代码，逗号/空格/换行分隔；将与已选股票组合并"
+                      placeholder="额外代码或名称，逗号/空格/换行分隔；将与已选股票组合并"
                       value={customTickers}
                       onChange={(e) => setCustomTickers(e.target.value)}
                     />
@@ -1991,9 +1991,9 @@ export default function App({ token, onLogout }: { token: string; onLogout: () =
             </fieldset>
             <div className="params-row">
               <label className="field">
-                股票代码
+                股票代码或名称
                 <input
-                  placeholder="例如 600000"
+                  placeholder="例如 600381 或 青海春天"
                   value={backtestTicker}
                   onChange={(e) => setBacktestTicker(e.target.value)}
                   required
