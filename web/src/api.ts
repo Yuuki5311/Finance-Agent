@@ -469,6 +469,8 @@ export interface ActivityLogItem {
   status_code: number
   label: string
   detail: Record<string, unknown> | null
+  summary: string | null
+  feature: string | null
   created_at: string
 }
 
@@ -523,4 +525,142 @@ export interface RecentActivity {
 
 export function fetchRecentActivity(token: string, limit = 20): Promise<RecentActivity[]> {
   return request<RecentActivity[]>(`/activity/recent?limit=${limit}`, {}, token)
+}
+
+export interface AdminCountItem {
+  name: string
+  count: number
+}
+
+export interface AdminLlmSummary {
+  today_cost_usd: number
+  period_cost_usd: number
+  balance_total: number | null
+  balance_currency: string | null
+  low_balance: boolean
+}
+
+export interface AdminOverview {
+  days: number
+  user_count: number
+  active_today: number
+  active_7d: number
+  strategy_count: number
+  group_count: number
+  job_count: number
+  op_count: number
+  daily: Array<{ date: string; ops: number; active_users: number }>
+  features: AdminCountItem[]
+  job_types: AdminCountItem[]
+  job_status: AdminCountItem[]
+  top_users: Array<{ user_id: string; username: string; ops: number }>
+  llm_summary?: AdminLlmSummary | null
+}
+
+export interface AdminLlmDailyPoint {
+  date: string
+  cost_usd: number
+  calls: number
+  prompt_tokens: number
+  completion_tokens: number
+}
+
+export interface AdminLlmBucket {
+  name: string
+  cost_usd: number
+  calls: number
+  prompt_tokens: number
+  completion_tokens: number
+}
+
+export interface AdminLlmCost {
+  days: number
+  currency: string
+  today_cost_usd: number
+  period_cost_usd: number
+  today_prompt_tokens: number
+  today_completion_tokens: number
+  period_prompt_tokens: number
+  period_completion_tokens: number
+  period_calls: number
+  daily: AdminLlmDailyPoint[]
+  by_model: AdminLlmBucket[]
+  by_feature: AdminLlmBucket[]
+  by_user: Array<{ user_id: string; username: string; cost_usd: number; calls: number }>
+  pricing_note: string
+}
+
+export interface AdminLlmBalanceSnapshot {
+  id: string
+  provider: string
+  currency: string
+  total_balance: number
+  granted_balance: number
+  topped_up_balance: number
+  is_available: boolean
+  created_at: string
+}
+
+export interface AdminLlmBalance {
+  latest: AdminLlmBalanceSnapshot | null
+  low_balance: boolean
+  alert_threshold_usd: number
+  history: AdminLlmBalanceSnapshot[]
+}
+
+export interface AdminUserStats {
+  user_id: string
+  username: string
+  is_active: boolean
+  created_at: string
+  last_active_at: string | null
+  strategy_count: number
+  group_count: number
+  job_count: number
+  ops_total: number
+  ops_range: number
+  login_count: number
+  active_days: number
+  daily: number[]
+  features: AdminCountItem[]
+}
+
+export interface AdminUserStatsPage {
+  days: number
+  dates: string[]
+  items: AdminUserStats[]
+}
+
+export interface AdminUserStrategies {
+  user_id: string
+  username: string
+  created_at: string
+  is_active: boolean
+  screen_job_count: number
+  last_screen_at: string | null
+  strategies: StrategyListItem[]
+}
+
+export function adminOverview(token: string, days: number): Promise<AdminOverview> {
+  return request<AdminOverview>(`/admin/stats/overview?days=${days}`, {}, token)
+}
+
+export function adminUserStats(token: string, days: number): Promise<AdminUserStatsPage> {
+  return request<AdminUserStatsPage>(`/admin/stats/users?days=${days}`, {}, token)
+}
+
+export function adminStrategiesByUser(token: string): Promise<AdminUserStrategies[]> {
+  return request<AdminUserStrategies[]>('/admin/strategies', {}, token)
+}
+
+export function adminLlmCost(token: string, days: number): Promise<AdminLlmCost> {
+  return request<AdminLlmCost>(`/admin/stats/llm-cost?days=${days}`, {}, token)
+}
+
+export function adminLlmBalance(token: string, days = 7): Promise<AdminLlmBalance> {
+  return request<AdminLlmBalance>(`/admin/stats/llm-balance?days=${days}`, {}, token)
+}
+
+export function adminLlmBalanceRefresh(token: string): Promise<AdminLlmBalanceSnapshot> {
+  return request<AdminLlmBalanceSnapshot>('/admin/stats/llm-balance/refresh', { method: 'POST' }, token)
 }
