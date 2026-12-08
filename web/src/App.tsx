@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import ReactMarkdown from 'react-markdown'
@@ -20,11 +20,9 @@ import {
   listStockGroups,
   listStrategies,
   listStrategyCategories,
-  login,
   patchStockGroup,
   patchStrategy,
   refreshLimitUp,
-  register,
   upsertLimitUpNote,
 } from './api'
 import type {
@@ -41,13 +39,9 @@ import { DEFAULT_STRATEGY_CATEGORY } from './api'
 import ActivityDrawer from './ActivityDrawer'
 import './App.css'
 
-// Loaded on demand: regular users never download the admin code.
-const AdminPanel = lazy(() => import('./AdminPanel'))
-
-const TOKEN_KEY = 'finance_agent_token'
 const POLL_MS = 2000
 
-type AppView = 'hub' | 'strategies' | 'analyze' | 'screen' | 'backtest' | 'limit_up' | 'admin'
+type AppView = 'hub' | 'strategies' | 'analyze' | 'screen' | 'backtest' | 'limit_up'
 
 type LimitUpCellSelection = {
   trade_date: string
@@ -103,17 +97,6 @@ function versionIdsInCategory(strategies: StrategyListItem[], category: string):
   return strategies
     .filter((s) => strategyCategoryOf(s) === category && s.latest_version)
     .map((s) => s.latest_version!.id)
-}
-
-function tokenRole(token: string | null): string | null {
-  if (!token) return null
-  try {
-    const payload = token.split('.')[1] ?? ''
-    const json = atob(payload.replace(/-/g, '+').replace(/_/g, '/'))
-    return (JSON.parse(json) as { role?: string }).role ?? null
-  } catch {
-    return null
-  }
 }
 
 function isoDate(date: Date): string {
@@ -197,14 +180,8 @@ function JobStatusBar({ jobId, status: jobStatus }: { jobId: string; status: str
   )
 }
 
-export default function App() {
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_KEY))
+export default function App({ token, onLogout }: { token: string; onLogout: () => void }) {
   const [view, setView] = useState<AppView>('hub')
-  const [isAdmin, setIsAdmin] = useState(false)
-  const [username, setUsername] = useState('')
-  const [password, setPassword] = useState('')
-  const [authError, setAuthError] = useState('')
-  const [authInfo, setAuthInfo] = useState('')
 
   const [query, setQuery] = useState('')
   const [contextText, setContextText] = useState('')
@@ -260,6 +237,7 @@ export default function App() {
   const [limitUpBusy, setLimitUpBusy] = useState(false)
   const [limitUpError, setLimitUpError] = useState('')
   const [limitUpMsg, setLimitUpMsg] = useState('')
+  const [limitUpQuery, setLimitUpQuery] = useState('')
   const [limitUpCell, setLimitUpCell] = useState<LimitUpCellSelection | null>(null)
   const [limitUpNoteText, setLimitUpNoteText] = useState('')
   const [limitUpNoteBusy, setLimitUpNoteBusy] = useState(false)
@@ -341,12 +319,6 @@ export default function App() {
     }
   }, [token, refreshStrategies, refreshStockGroups])
 
-  // 管理员入口：仅当登录令牌里的角色是 admin 时才出现（不发任何额外请求，
-  // 普通用户界面与请求都保持不变；真正的权限校验在服务端）
-  useEffect(() => {
-    setIsAdmin(tokenRole(token) === 'admin')
-  }, [token])
-
   // 进入策略选股时重新拉取股票组：「连板股」由涨停聚焦自动维护，保证勾选到最新数据
   useEffect(() => {
     if (token && view === 'screen') {
@@ -387,8 +359,7 @@ export default function App() {
     stopPolling()
     stopScreenPolling()
     stopBacktestPolling()
-    localStorage.removeItem(TOKEN_KEY)
-    setToken(null)
+    onLogout()
     setView('hub')
     setJobId(null)
     setReport(null)
@@ -407,31 +378,6 @@ export default function App() {
     setBacktestReport(null)
     setBacktestSummary('')
     setDraft(null)
-  }
-
-  const onLogin = async (e: FormEvent) => {
-    e.preventDefault()
-    setAuthError('')
-    setAuthInfo('')
-    try {
-      const t = await login(username.trim(), password)
-      localStorage.setItem(TOKEN_KEY, t)
-      setToken(t)
-      setView('hub')
-    } catch (err) {
-      setAuthError((err as Error).message)
-    }
-  }
-
-  const onRegister = async () => {
-    setAuthError('')
-    setAuthInfo('')
-    try {
-      await register(username.trim(), password)
-      setAuthInfo('注册成功，请登录')
-    } catch (err) {
-      setAuthError((err as Error).message)
-    }
   }
 
   const onDraftStrategy = async () => {
@@ -801,6 +747,39 @@ export default function App() {
     if (!limitUpLoaded.current) void loadLimitUp(false)
   }, [view, token, loadLimitUp])
 
+  // 搜索：只保留匹配（名称或代码）的股票格子，没有命中的日期列/板数行一并隐藏
+  const limitUpView = useMemo(() => {
+    if (!limitUpLadder) return null
+    const q = limitUpQuery.trim().toLowerCase()
+    if (!q) {
+      return {
+        searching: false,
+        days: limitUpLadder.days,
+        boards: Array.from({ length: limitUpLadder.max_board }, (_, i) => limitUpLadder.max_board - i),
+        stocks: [] as Array<{ ticker: string; name: string; hits: Array<{ date: string; board: number }> }>,
+      }
+    }
+    const stocks = new Map<string, { ticker: string; name: string; hits: Array<{ date: string; board: number }> }>()
+    const days = limitUpLadder.days
+      .map((day) => ({
+        ...day,
+        entries: day.entries.filter(
+          (e) => (e.name ?? '').toLowerCase().includes(q) || e.ticker.toLowerCase().includes(q),
+        ),
+      }))
+      .filter((day) => day.entries.length > 0)
+    // 日期从新到旧；汇总里按时间从早到晚列出
+    for (const day of [...days].reverse()) {
+      for (const e of day.entries) {
+        const item = stocks.get(e.ticker) ?? { ticker: e.ticker, name: e.name || e.ticker, hits: [] }
+        item.hits.push({ date: day.date, board: e.display_board })
+        stocks.set(e.ticker, item)
+      }
+    }
+    const boards = [...new Set(days.flatMap((d) => d.entries.map((e) => e.display_board)))].sort((a, b) => b - a)
+    return { searching: true, days, boards, stocks: [...stocks.values()] }
+  }, [limitUpLadder, limitUpQuery])
+
   const closeLimitUpEditor = useCallback(() => {
     setLimitUpCell(null)
     setLimitUpNoteText('')
@@ -904,50 +883,8 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      {token && <ActivityDrawer token={token} />}
-      {!token ? (
-        <>
-          <h1 className="brand">Finance Agent</h1>
-          <p className="brand-sub">A 股研究助手：策略沉淀、单标分析与选股筛选。</p>
-          <div className="panel">
-            <form className="auth-form" onSubmit={onLogin}>
-              <label className="field">
-                用户名
-                <input
-                  type="text"
-                  placeholder="3–32 位，无字符限制"
-                  autoComplete="username"
-                  minLength={3}
-                  maxLength={32}
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  required
-                />
-              </label>
-              <label className="field">
-                密码
-                <input
-                  type="password"
-                  placeholder="至少 8 位"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                />
-              </label>
-              <div className="auth-actions">
-                <button type="submit" className="btn-primary">
-                  登录
-                </button>
-                <button type="button" className="btn-secondary" onClick={onRegister}>
-                  注册
-                </button>
-              </div>
-              {authError && <p className="msg-error">{authError}</p>}
-              {authInfo && <p className="msg-ok">{authInfo}</p>}
-            </form>
-          </div>
-        </>
-      ) : view === 'hub' ? (
+      <ActivityDrawer token={token} />
+      {view === 'hub' ? (
         <>
           <div className="hub-toolbar">
             <button type="button" className="btn-ghost" onClick={logout}>
@@ -986,18 +923,8 @@ export default function App() {
               <span className="hub-entry-title">涨停聚焦</span>
               <span className="hub-entry-desc">连板天梯 · 格子备注 · 同步连板股</span>
             </button>
-            {isAdmin && (
-              <button type="button" className="hub-entry hub-entry-admin" onClick={() => setView('admin')}>
-                <span className="hub-entry-title">管理员后台</span>
-                <span className="hub-entry-desc">所有用户的策略选股、任务与操作日志</span>
-              </button>
-            )}
           </div>
         </>
-      ) : view === 'admin' && isAdmin ? (
-        <Suspense fallback={<div className="panel">加载中…</div>}>
-          <AdminPanel token={token} onBack={() => setView('hub')} />
-        </Suspense>
       ) : view === 'strategies' ? (
         <div className="panel">
           <div className="panel-head">
@@ -2016,6 +1943,20 @@ export default function App() {
               {limitUpBusy ? '加载中…' : '刷新数据'}
             </button>
           </div>
+          <div className="limit-up-search">
+            <input
+              type="search"
+              value={limitUpQuery}
+              placeholder="搜索股票名称或代码，查看它的涨停情况"
+              aria-label="搜索涨停股票"
+              onChange={(e) => setLimitUpQuery(e.target.value)}
+            />
+            {limitUpQuery && (
+              <button type="button" className="btn-ghost dark btn-sm" onClick={() => setLimitUpQuery('')}>
+                清除
+              </button>
+            )}
+          </div>
           {limitUpError && (
             <p className="note-banner bad" role="alert">
               {limitUpError}
@@ -2026,24 +1967,50 @@ export default function App() {
               {limitUpMsg}
             </p>
           )}
-          {limitUpLadder && limitUpLadder.days.length > 0 ? (
+          {limitUpView?.searching && limitUpView.stocks.length > 0 && (
+            <ul className="limit-up-hits" aria-label="搜索结果汇总">
+              {limitUpView.stocks.slice(0, 10).map((stock) => (
+                <li key={stock.ticker}>
+                  <strong>{stock.name}</strong>
+                  <span className="limit-up-modal-code">{stock.ticker}</span>
+                  <span>
+                    涨停 {stock.hits.length} 次：
+                    {stock.hits
+                      .map((h, i, all) => {
+                        const month = Number(h.date.slice(5, 7))
+                        const newMonth = i === 0 || Number(all[i - 1]!.date.slice(5, 7)) !== month
+                        return `${newMonth ? `${month}月` : ''}${Number(h.date.slice(8))}号${h.board > 1 ? `（${h.board}板）` : ''}`
+                      })
+                      .join('、')}
+                  </span>
+                </li>
+              ))}
+              {limitUpView.stocks.length > 10 && (
+                <li className="muted tiny">另有 {limitUpView.stocks.length - 10} 只匹配的股票，请输入更完整的名称</li>
+              )}
+            </ul>
+          )}
+          {limitUpView?.searching && limitUpView.stocks.length === 0 && limitUpLadder && limitUpLadder.days.length > 0 ? (
+            <p className="empty-state">
+              未找到「{limitUpQuery.trim()}」在已存 {limitUpLadder.days.length} 个交易日内的涨停记录
+            </p>
+          ) : limitUpLadder && limitUpLadder.days.length > 0 && limitUpView ? (
             <div className="limit-up-scroll">
               <table className="limit-up-table">
                 <thead>
                   <tr>
                     <th className="limit-up-corner">板</th>
-                    {limitUpLadder.days.map((day) => (
+                    {limitUpView.days.map((day) => (
                       <th key={day.date}>{day.date.slice(5)}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {Array.from({ length: limitUpLadder.max_board }, (_, i) => {
-                    const board = limitUpLadder.max_board - i
+                  {limitUpView.boards.map((board) => {
                     return (
                       <tr key={board}>
                         <th scope="row">{board}板</th>
-                        {limitUpLadder.days.map((day) => {
+                        {limitUpView.days.map((day) => {
                           const cells = day.entries.filter((e) => e.display_board === board)
                           return (
                             <td key={`${day.date}-${board}`}>

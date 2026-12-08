@@ -1147,91 +1147,12 @@ button.ticker-chip.removable:hover {
   gap: 0.5rem;
 }
 
-/* ---- 管理员后台 ---- */
-.hub-entry-admin {
-  background: linear-gradient(165deg, #fff 0%, #f6efe6 100%);
-  border-color: rgba(176, 94, 40, 0.25);
-}
-
-.admin-tabs {
-  margin-bottom: 0.9rem;
-}
-
-.admin-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  align-items: flex-end;
-  margin-bottom: 0.8rem;
-}
-
-.admin-filter {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  font-size: 0.85rem;
-  color: var(--ink-muted);
-}
-
-.admin-filter select,
-.admin-filter input {
-  min-width: 11rem;
-  padding: 0.4rem 0.55rem;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #fff;
-  font: inherit;
-  color: var(--ink);
-}
-
-.admin-table-wrap {
+/* 任务结果视图（用户操作记录抽屉与管理员后台共用） */
+.admin-list {
+  margin: 0.3rem 0 0;
+  padding-left: 1.1rem;
+  max-height: 16rem;
   overflow: auto;
-  max-width: 100%;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: #fff;
-  margin-bottom: 0.8rem;
-}
-
-.admin-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.85rem;
-}
-
-.admin-table th,
-.admin-table td {
-  padding: 0.5rem 0.65rem;
-  border-bottom: 1px solid var(--line);
-  text-align: left;
-  vertical-align: top;
-  white-space: nowrap;
-}
-
-.admin-table th {
-  background: #f3f7f6;
-  font-weight: 600;
-}
-
-.admin-table td.admin-wrap {
-  white-space: normal;
-  min-width: 14rem;
-  max-width: 28rem;
-  word-break: break-all;
-}
-
-.admin-click-row {
-  cursor: pointer;
-}
-
-.admin-click-row:hover,
-.admin-click-row.active {
-  background: #eef5f3;
-}
-
-.admin-actions {
-  display: flex;
-  gap: 0.2rem;
 }
 
 .admin-status {
@@ -1257,41 +1178,6 @@ button.ticker-chip.removable:hover {
 .admin-status-queued {
   background: #fff4de;
   color: #94640f;
-}
-
-.admin-detail-row td {
-  background: #fafcfb;
-  white-space: normal;
-}
-
-.admin-user-detail {
-  display: grid;
-  gap: 1rem;
-  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
-}
-
-.admin-list {
-  margin: 0.3rem 0 0;
-  padding-left: 1.1rem;
-  max-height: 16rem;
-  overflow: auto;
-}
-
-.admin-job-detail {
-  margin-top: 1rem;
-  padding-top: 0.5rem;
-  border-top: 1px solid var(--line);
-}
-
-.admin-json {
-  margin: 0.3rem 0 0;
-  padding: 0.5rem 0.6rem;
-  max-height: 14rem;
-  overflow: auto;
-  background: #f3f7f6;
-  border-radius: 8px;
-  font-size: 0.75rem;
-  white-space: pre-wrap;
 }
 
 /* ---- 操作记录（左上角） ---- */
@@ -1390,4 +1276,42 @@ button.ticker-chip.removable:hover {
 
 .job-result {
   margin-top: 0.4rem;
+}
+
+/* ---- 涨停聚焦：搜索 ---- */
+.limit-up-search {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.5rem 0 0.75rem;
+}
+
+.limit-up-search input {
+  flex: 1;
+  max-width: 26rem;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  font: inherit;
+  color: var(--ink);
+}
+
+.limit-up-hits {
+  list-style: none;
+  margin: 0 0 0.75rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid rgba(196, 92, 38, 0.3);
+  border-radius: 10px;
+  background: #fff8f1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.limit-up-hits li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.6rem;
 }

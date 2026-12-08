@@ -112,3 +112,24 @@ def test_build_data_service_wires_akshare(monkeypatch):
         assert isinstance(ds._announcements, AkShareAnnouncementProvider)
     finally:
         get_settings.cache_clear()
+
+
+def test_disclosure_deadline_follows_statutory_calendar():
+    from finance_agent.data.providers.akshare_fundamentals import disclosure_deadline
+
+    assert disclosure_deadline("2024-03-31") == "2024-04-30"
+    assert disclosure_deadline("2024-06-30") == "2024-08-31"
+    assert disclosure_deadline("2024-09-30") == "2024-10-31"
+    assert disclosure_deadline("2024-12-31") == "2025-04-30"
+
+
+async def test_fundamentals_respects_disclosure_deadline(monkeypatch):
+    frame = pd.DataFrame({"日期": ["2023-12-31", "2024-03-31"], "x": [1.0, 2.0]})
+    monkeypatch.setattr(ak, "stock_financial_analysis_indicator", lambda symbol, start_year="1900": frame)
+    # 2024-03-31 report is not yet due on 04-15 (deadline 04-30); 2023 annual is due 04-30 too
+    res = await AkShareFundamentalProvider().get_fundamentals("600000.SH", "2024-04-15")
+    assert res.fields == {}
+    # on the deadline day the Q1 report may be used
+    res = await AkShareFundamentalProvider().get_fundamentals("600000.SH", "2024-04-30")
+    assert res.fields["report_date"] == "2024-03-31"
+    assert res.fields["disclosure_deadline"] == "2024-04-30"

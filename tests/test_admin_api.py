@@ -163,6 +163,9 @@ async def test_admin_sees_all_users_screens_and_operations(client, factory):
     assert {"创建策略", "新建股票组", "提交策略选股", "登录失败"} <= set(labels)
     submit = next(a for a in activity["items"] if a["label"] == "提交策略选股")
     assert submit["detail"]["job_id"] == job_id
+    assert submit["feature"] == "策略选股"
+    created_row = next(a for a in activity["items"] if a["label"] == "新建股票组")
+    assert created_row["summary"] == "银行组（1 只）" and created_row["feature"] == "股票组"
     assert submit["detail"]["request"]["universe"] == "custom"
     failed = next(a for a in activity["items"] if a["label"] == "登录失败")
     assert failed["detail"]["request"]["password"] == "***"
@@ -201,3 +204,86 @@ def test_sanitize_masks_secrets_and_truncates():
     assert len(out["l"]) == 21
     assert describe("DELETE", "/strategies/" + str(uuid.uuid4())) == "删除策略"
     assert describe("POST", "/something/else") == "POST /something/else"
+
+
+async def test_admin_stats_overview_users_and_strategies(client, factory):
+    fac, created = factory
+    member, mh = await _make_user(fac, created)
+    other, oh = await _make_user(fac, created)
+    admin, ah = await _make_user(fac, created, role="admin")
+
+    created_strategy = await client.post(
+        "/strategies",
+        headers=mh,
+        json={"name": "统计用策略", "category": "测试", "rules_json": ALWAYS_RULES},
+    )
+    assert created_strategy.status_code == 201
+    version_id = created_strategy.json()["latest_version_id"]
+    await client.post("/stock-groups", headers=mh, json={"name": "统计组", "tickers": ["600000"]})
+    await client.post(
+        "/jobs/strategy-screen",
+        headers=mh,
+        json={
+            "strategy_version_ids": [version_id],
+            "start": "2024-01-02",
+            "end": "2024-01-03",
+            "universe": "custom",
+            "tickers": ["600000"],
+        },
+    )
+    await client.post(
+        "/stock-groups", headers=oh, json={"name": "别人的组", "tickers": ["000001"]}
+    )
+
+    # regular users and anonymous callers cannot reach the new endpoints either
+    for path in ("/admin/stats/overview", "/admin/stats/users", "/admin/strategies"):
+        assert (await client.get(path, headers=mh)).status_code == 404
+        assert (await client.get(path)).status_code == 404
+
+    overview = (await client.get("/admin/stats/overview", headers=ah)).json()
+    assert overview["days"] == 14 and len(overview["daily"]) == 14
+    assert overview["user_count"] >= 2
+    assert overview["active_today"] >= 2
+    assert overview["daily"][-1]["ops"] >= 4
+    feats = {f["name"]: f["count"] for f in overview["features"]}
+    assert feats["我的策略"] >= 1 and feats["策略选股"] >= 1 and feats["股票组"] >= 2
+    assert any(t["name"] == "strategy_screen" for t in overview["job_types"])
+
+    stats = (await client.get("/admin/stats/users", headers=ah, params={"days": 7})).json()
+    assert len(stats["dates"]) == 7
+    by_id = {i["user_id"]: i for i in stats["items"]}
+    assert str(admin.id) not in by_id  # admins are not part of the user statistics
+    mine = by_id[str(member.id)]
+    assert mine["strategy_count"] == 1 and mine["group_count"] == 1 and mine["job_count"] == 1
+    assert mine["ops_range"] == sum(mine["daily"]) >= 3
+    assert mine["active_days"] == 1
+    assert {f["name"] for f in mine["features"]} >= {"我的策略", "策略选股", "股票组"}
+    assert by_id[str(other.id)]["features"][0]["name"] == "股票组"
+
+    grouped = (await client.get("/admin/strategies", headers=ah)).json()
+    owner = next(g for g in grouped if g["user_id"] == str(member.id))
+    assert owner["username"] == member.username
+    assert [s["name"] for s in owner["strategies"]] == ["统计用策略"]
+    assert owner["strategies"][0]["latest_version"]["version"] == 1
+    assert owner["screen_job_count"] == 1 and owner["last_screen_at"] is not None
+    other_row = next(g for g in grouped if g["user_id"] == str(other.id))
+    assert other_row["strategies"] == []
+    assert all(g["user_id"] != str(admin.id) for g in grouped)
+
+
+async def test_admin_hides_system_lianban_group(client, factory):
+    fac, created = factory
+    member, mh = await _make_user(fac, created)
+    _, ah = await _make_user(fac, created, role="admin")
+    await client.post("/stock-groups", headers=mh, json={"name": "我的组", "tickers": ["600000"]})
+    # 连板股 is maintained by 涨停聚焦; the admin view must not present it as a user group
+    await client.post("/stock-groups", headers=mh, json={"name": "连板股", "tickers": ["000001"]})
+
+    groups = (await client.get(f"/admin/users/{member.id}/stock-groups", headers=ah)).json()
+    assert [g["name"] for g in groups] == ["我的组"]
+    users = (await client.get("/admin/users", headers=ah)).json()
+    row = next(u for u in users if u["id"] == str(member.id))
+    assert row["group_count"] == 1
+    stats = (await client.get("/admin/stats/users", headers=ah)).json()
+    mine = next(i for i in stats["items"] if i["user_id"] == str(member.id))
+    assert mine["group_count"] == 1

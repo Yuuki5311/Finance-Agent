@@ -1,9 +1,11 @@
+from finance_agent.clock import shanghai_today
 from finance_agent.config import Settings
 from finance_agent.data.cache import (
     BarsCache,
     NullBarsCache,
     RedisBarsCache,
     bars_cache_key,
+    bars_ttl,
 )
 from finance_agent.data.protocols import (
     AnnouncementProvider,
@@ -43,7 +45,7 @@ class DataService:
         if cached is not None:
             return cached
         result = await self._market.get_bars(market_ticker, start, end, adjust)
-        await self._cache.set(key, result)
+        await self._cache.set(key, result, bars_ttl(end, shanghai_today()))
         return result
 
     async def list_a_share_universe(self, *, exclude_st: bool = True) -> list[str]:
@@ -55,9 +57,13 @@ class DataService:
     async def get_fundamentals(self, ticker: str, as_of: str) -> FundamentalsResult:
         if self._fundamentals is None:
             raise RuntimeError("Fundamentals provider is not configured")
-        return await self._fundamentals.get_fundamentals(self._market_ticker(ticker), as_of)
+        return await self._fundamentals.get_fundamentals(
+            self._market_ticker(ticker), as_of
+        )
 
-    async def search_announcements(self, ticker: str, limit: int = 10) -> AnnouncementsResult:
+    async def search_announcements(
+        self, ticker: str, limit: int = 10
+    ) -> AnnouncementsResult:
         if self._announcements is None:
             raise RuntimeError("Announcements provider is not configured")
         return await self._announcements.search_announcements(

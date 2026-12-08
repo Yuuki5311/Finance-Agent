@@ -76,6 +76,34 @@ def should_log(method: str, path: str) -> bool:
 USER_HIDDEN_LABELS = ("登录", "登录失败", "注册", "查看任务报告")
 
 
+# 操作标签 → 所属功能模块（管理员后台的「使用了什么功能」统计用）
+FEATURE_BY_LABEL: dict[str, str] = {
+    "创建策略": "我的策略",
+    "修改策略": "我的策略",
+    "删除策略": "我的策略",
+    "策略升版": "我的策略",
+    "解析策略原文": "我的策略",
+    "新建策略分类": "我的策略",
+    "提交单股分析": "单标分析",
+    "提交策略选股": "策略选股",
+    "提交策略回测": "策略回溯",
+    "新建股票组": "股票组",
+    "修改股票组": "股票组",
+    "删除股票组": "股票组",
+    "股票组添加股票": "股票组",
+    "股票组移除股票": "股票组",
+    "刷新涨停数据": "涨停聚焦",
+    "保存涨停备注": "涨停聚焦",
+    "查看任务报告": "查看报告",
+}
+FEATURE_ORDER = ("我的策略", "单标分析", "策略选股", "策略回溯", "股票组", "涨停聚焦", "查看报告")
+LOGIN_LABELS = ("登录",)  # successful logins only (status < 400 is checked by callers)
+
+
+def feature_of(label: str) -> str | None:
+    return FEATURE_BY_LABEL.get(label)
+
+
 def _clip(value: Any, n: int = 60) -> str:
     text = str(value or "").strip()
     return text[:n] + ("…" if len(text) > n else "")
