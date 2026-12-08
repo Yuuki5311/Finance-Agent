@@ -1,7 +1,9 @@
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from decimal import Decimal
+
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -163,14 +165,36 @@ class ToolCallLog(Base):
 class LlmCallLog(Base):
     __tablename__ = "llm_call_logs"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    job_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("jobs.id"), index=True)
+    job_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("jobs.id"), index=True, nullable=True
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), index=True, nullable=True
+    )
+    feature: Mapped[str | None] = mapped_column(String(64), nullable=True)
     route: Mapped[str] = mapped_column(String(32))  # lite|reasoner|coder
     provider: Mapped[str] = mapped_column(String(64))
     model: Mapped[str] = mapped_column(String(128))
     prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
     completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    prompt_cache_hit_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    prompt_cache_miss_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), default=Decimal("0"))
     request_hash: Mapped[str] = mapped_column(String(64))
     response_preview: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class LlmBalanceSnapshot(Base):
+    __tablename__ = "llm_balance_snapshots"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    provider: Mapped[str] = mapped_column(String(64))
+    currency: Mapped[str] = mapped_column(String(8))
+    total_balance: Mapped[Decimal] = mapped_column(Numeric(14, 4), default=Decimal("0"))
+    granted_balance: Mapped[Decimal] = mapped_column(Numeric(14, 4), default=Decimal("0"))
+    topped_up_balance: Mapped[Decimal] = mapped_column(Numeric(14, 4), default=Decimal("0"))
+    is_available: Mapped[bool] = mapped_column(Boolean, default=True)
+    raw_json: Mapped[dict] = mapped_column(JSONB, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
