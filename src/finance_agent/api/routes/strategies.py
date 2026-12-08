@@ -70,8 +70,7 @@ async def draft_strategy(
     body: StrategyDraftRequest,
     user: User = Depends(get_current_user),
 ):
-    del user  # auth only
-    rules = await parse_strategy_nl(body.text)
+    rules = await parse_strategy_nl(body.text, user_id=user.id)
     return StrategyDraftOut(name=body.name, rules_json=rules.model_dump())
 
 

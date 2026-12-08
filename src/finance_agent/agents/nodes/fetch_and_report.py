@@ -263,6 +263,7 @@ async def _llm_investment_memo(job_id: UUID, ticker: str, as_of: str, evidence: 
             "single_stock_investment_memo",
             _MEMO_NARRATIVE_SCHEMA,
             job_id=job_id,
+            feature="单标分析",
         )
         # Strip any accidental label fields the model might still emit.
         narrative = {

@@ -406,6 +406,7 @@ async def parse_strategy_nl(
     text: str,
     *,
     job_id: UUID | None = None,
+    user_id: UUID | None = None,
 ) -> StrategyRules:
     text = text.strip()
     if not text:
@@ -420,6 +421,8 @@ async def parse_strategy_nl(
             "strategy_rules",
             _STRATEGY_SCHEMA,
             job_id=job_id,
+            user_id=user_id,
+            feature="策略选股",
         )
         raw["source_text"] = text
         if "unparsed_clauses" not in raw:

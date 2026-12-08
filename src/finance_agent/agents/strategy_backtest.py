@@ -104,6 +104,7 @@ async def _llm_summary(job_id: UUID, metrics: dict, rules: StrategyRules) -> dic
             "strategy_backtest_review",
             _SUMMARY_SCHEMA,
             job_id=job_id,
+            feature="策略回溯",
         )
         return {
             "summary": str(raw.get("summary") or ""),

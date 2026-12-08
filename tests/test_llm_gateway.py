@@ -187,15 +187,16 @@ async def test_logs_llm_call_when_job_id_set():
             s.add(job)
             await s.commit()
             job_id = job.id
+            user_id = user.id
 
         t = httpx.MockTransport(
             lambda r: _ok('{"rating": "buy", "summary": "ok"}', {"prompt_tokens": 11, "completion_tokens": 7})
         )
         await complete_json(
-            LlmRoute.lite, "s", "u", "n", SCHEMA, job_id=job_id,
+            LlmRoute.lite, "s", "u", "n", SCHEMA, job_id=job_id, feature="单标分析",
             settings=_settings(), transport=t, session_factory=factory,
         )
-        # no job_id -> no extra log row
+        # no job_id and no user_id -> no extra log row
         await complete_json(LlmRoute.lite, "s", "u", "n", SCHEMA, settings=_settings(), transport=t)
 
         async with factory() as s:
@@ -204,7 +205,56 @@ async def test_logs_llm_call_when_job_id_set():
         row = rows[0]
         assert (row.route, row.model, row.provider) == ("lite", "lite-m", "lite.example")
         assert (row.prompt_tokens, row.completion_tokens) == (11, 7)
+        assert row.user_id == user_id
+        assert row.feature == "单标分析"
+        assert row.prompt_cache_miss_tokens == 11
+        assert row.prompt_cache_hit_tokens == 0
+        assert float(row.cost_usd) > 0
         assert len(row.request_hash) == 64
         assert "buy" in row.response_preview
+    finally:
+        await engine.dispose()
+
+
+async def test_logs_llm_call_with_user_id_without_job():
+    engine = create_async_engine(get_settings().database_url, poolclass=NullPool)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        async with factory() as s:
+            user = User(username=f"{uuid.uuid4().hex}@example.com", password_hash="x")
+            s.add(user)
+            await s.commit()
+            user_id = user.id
+
+        usage = {
+            "prompt_tokens": 100,
+            "completion_tokens": 20,
+            "prompt_cache_hit_tokens": 40,
+            "prompt_cache_miss_tokens": 60,
+        }
+        t = httpx.MockTransport(lambda r: _ok('{"rating": "buy", "summary": "ok"}', usage))
+        await complete_json(
+            LlmRoute.lite,
+            "s",
+            "u",
+            "n",
+            SCHEMA,
+            user_id=user_id,
+            feature="策略选股",
+            settings=_settings(llm_lite_model="deepseek-flash"),
+            transport=t,
+            session_factory=factory,
+        )
+
+        async with factory() as s:
+            rows = (
+                await s.execute(select(LlmCallLog).where(LlmCallLog.user_id == user_id))
+            ).scalars().all()
+        assert len(rows) == 1
+        row = rows[0]
+        assert row.job_id is None
+        assert row.feature == "策略选股"
+        assert (row.prompt_cache_hit_tokens, row.prompt_cache_miss_tokens) == (40, 60)
+        assert float(row.cost_usd) > 0
     finally:
         await engine.dispose()

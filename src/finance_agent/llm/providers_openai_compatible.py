@@ -91,8 +91,19 @@ def _parse(resp: httpx.Response) -> ChatCompletion:
     except (ValueError, KeyError, IndexError, TypeError) as exc:
         raise LlmResponseError(f"Malformed chat/completions response: {resp.text[:200]}") from exc
     usage = data.get("usage") or {}
+    prompt_tokens = int(usage.get("prompt_tokens") or 0)
+    hit = int(usage.get("prompt_cache_hit_tokens") or 0)
+    if "prompt_cache_miss_tokens" in usage:
+        miss = int(usage.get("prompt_cache_miss_tokens") or 0)
+    else:
+        details = usage.get("prompt_tokens_details") or {}
+        cached = int(details.get("cached_tokens") or 0)
+        hit = hit or cached
+        miss = max(0, prompt_tokens - hit)
     return ChatCompletion(
         content=content,
-        prompt_tokens=int(usage.get("prompt_tokens") or 0),
+        prompt_tokens=prompt_tokens,
         completion_tokens=int(usage.get("completion_tokens") or 0),
+        prompt_cache_hit_tokens=hit,
+        prompt_cache_miss_tokens=miss,
     )

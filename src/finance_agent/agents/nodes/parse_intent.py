@@ -63,6 +63,7 @@ async def parse_intent(state: SingleStockState) -> dict:
             "stock_intent",
             INTENT_SCHEMA,
             job_id=UUID(state["job_id"]) if state.get("job_id") else None,
+            feature="单标分析",
         )
         ticker = normalize_intent_ticker(str(raw.get("ticker", "")).strip())
         if ticker:

@@ -2,6 +2,7 @@ import hashlib
 import json
 import re
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
@@ -9,8 +10,9 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from finance_agent.config import Settings, get_settings
-from finance_agent.db.models import LlmCallLog
+from finance_agent.db.models import Job, LlmCallLog
 from finance_agent.db.session import async_session_factory
+from finance_agent.llm.pricing import estimate_cost_usd
 from finance_agent.llm.providers_openai_compatible import chat_completion, provider_name
 from finance_agent.llm.types import (
     ChatCompletion,
@@ -68,22 +70,51 @@ def _build_messages(system: str, user: str, schema_name: str, schema: dict) -> l
     return [{"role": "system", "content": system_full}, {"role": "user", "content": user}]
 
 
+async def _resolve_user_id(
+    factory: async_sessionmaker[AsyncSession],
+    job_id: UUID | None,
+    user_id: UUID | None,
+) -> UUID | None:
+    if user_id is not None:
+        return user_id
+    if job_id is None:
+        return None
+    async with factory() as session:
+        job = await session.get(Job, job_id)
+        return job.owner_user_id if job is not None else None
+
+
 async def _log_call(
     factory: async_sessionmaker[AsyncSession],
-    job_id: UUID,
+    job_id: UUID | None,
+    user_id: UUID | None,
+    feature: str | None,
     cfg: RouteConfig,
     request_hash: str,
     result: ChatCompletion,
 ) -> None:
+    now = datetime.now(timezone.utc)
+    cost = estimate_cost_usd(
+        cfg.model,
+        hit=result.prompt_cache_hit_tokens,
+        miss=result.prompt_cache_miss_tokens,
+        completion=result.completion_tokens,
+        at=now,
+    )
     async with factory() as session:
         session.add(
             LlmCallLog(
                 job_id=job_id,
+                user_id=user_id,
+                feature=feature,
                 route=cfg.route.value,
                 provider=provider_name(cfg.base_url),
                 model=cfg.model,
                 prompt_tokens=result.prompt_tokens,
                 completion_tokens=result.completion_tokens,
+                prompt_cache_hit_tokens=result.prompt_cache_hit_tokens,
+                prompt_cache_miss_tokens=result.prompt_cache_miss_tokens,
+                cost_usd=cost,
                 request_hash=request_hash,
                 response_preview=result.content[:PREVIEW_MAX_CHARS],
             )
@@ -98,6 +129,8 @@ async def complete_json(
     schema_name: str,
     schema: dict,
     job_id: UUID | None = None,
+    user_id: UUID | None = None,
+    feature: str | None = None,
     *,
     settings: Settings | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
@@ -107,7 +140,7 @@ async def complete_json(
     """Call the route's OpenAI-compatible chat/completions endpoint and return a JSON object.
 
     Validates that all keys in `schema["required"]` are present. Persists an LlmCallLog
-    (including responses that fail validation) when `job_id` is set.
+    (including responses that fail validation) when `job_id` or `user_id` is set.
     """
     cfg = resolve_route(route, settings or get_settings())
     messages = _build_messages(system, user, schema_name, schema)
@@ -120,8 +153,10 @@ async def complete_json(
         kwargs["sleep"] = sleep
     result = await chat_completion(cfg, messages, **kwargs)
 
-    if job_id is not None:
-        await _log_call(session_factory or async_session_factory, job_id, cfg, request_hash, result)
+    if job_id is not None or user_id is not None:
+        factory = session_factory or async_session_factory
+        resolved_user = await _resolve_user_id(factory, job_id, user_id)
+        await _log_call(factory, job_id, resolved_user, feature, cfg, request_hash, result)
 
     parsed = _parse_json_object(result.content)
     _validate_required(parsed, schema, schema_name)
