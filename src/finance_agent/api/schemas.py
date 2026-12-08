@@ -342,6 +342,8 @@ class ActivityLogOut(BaseModel):
     status_code: int
     label: str
     detail: dict | None = None
+    summary: str | None = None
+    feature: str | None = None
     created_at: datetime
 
 
@@ -363,3 +365,136 @@ class RecentActivityOut(BaseModel):
     summary: str = ""
     created_at: datetime
     job: RecentActivityJobOut | None = None
+
+
+class AdminDailyPoint(BaseModel):
+    date: str  # YYYY-MM-DD, Asia/Shanghai
+    ops: int = 0
+    active_users: int = 0
+
+
+class AdminCountItem(BaseModel):
+    name: str
+    count: int
+
+
+class AdminTopUser(BaseModel):
+    user_id: UUID
+    username: str
+    ops: int
+
+
+class AdminLlmSummary(BaseModel):
+    today_cost_usd: float = 0.0
+    period_cost_usd: float = 0.0
+    balance_total: float | None = None
+    balance_currency: str | None = None
+    low_balance: bool = False
+
+
+class AdminOverviewOut(BaseModel):
+    days: int
+    user_count: int
+    active_today: int
+    active_7d: int
+    strategy_count: int
+    group_count: int
+    job_count: int
+    op_count: int
+    daily: list[AdminDailyPoint]
+    features: list[AdminCountItem]
+    job_types: list[AdminCountItem]
+    job_status: list[AdminCountItem]
+    top_users: list[AdminTopUser]
+    llm_summary: AdminLlmSummary | None = None
+
+
+class AdminLlmDailyPoint(BaseModel):
+    date: str
+    cost_usd: float = 0.0
+    calls: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+
+
+class AdminLlmBucket(BaseModel):
+    name: str
+    cost_usd: float = 0.0
+    calls: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+
+
+class AdminLlmUserCost(BaseModel):
+    user_id: UUID
+    username: str
+    cost_usd: float = 0.0
+    calls: int = 0
+
+
+class AdminLlmCostOut(BaseModel):
+    days: int
+    currency: str = "USD"
+    today_cost_usd: float = 0.0
+    period_cost_usd: float = 0.0
+    today_prompt_tokens: int = 0
+    today_completion_tokens: int = 0
+    period_prompt_tokens: int = 0
+    period_completion_tokens: int = 0
+    period_calls: int = 0
+    daily: list[AdminLlmDailyPoint]
+    by_model: list[AdminLlmBucket]
+    by_feature: list[AdminLlmBucket]
+    by_user: list[AdminLlmUserCost]
+    pricing_note: str
+
+
+class AdminLlmBalanceSnapshotOut(BaseModel):
+    id: UUID
+    provider: str
+    currency: str
+    total_balance: float
+    granted_balance: float
+    topped_up_balance: float
+    is_available: bool
+    created_at: datetime
+
+
+class AdminLlmBalanceOut(BaseModel):
+    latest: AdminLlmBalanceSnapshotOut | None = None
+    low_balance: bool = False
+    alert_threshold_usd: float = 5.0
+    history: list[AdminLlmBalanceSnapshotOut] = []
+
+
+class AdminUserStatsOut(BaseModel):
+    user_id: UUID
+    username: str
+    is_active: bool
+    created_at: datetime
+    last_active_at: datetime | None = None
+    strategy_count: int = 0
+    group_count: int = 0
+    job_count: int = 0
+    ops_total: int = 0
+    ops_range: int = 0
+    login_count: int = 0
+    active_days: int = 0
+    daily: list[int]  # ops per day, aligned with AdminUserStatsPage.dates
+    features: list[AdminCountItem]
+
+
+class AdminUserStatsPage(BaseModel):
+    days: int
+    dates: list[str]
+    items: list[AdminUserStatsOut]
+
+
+class AdminUserStrategiesOut(BaseModel):
+    user_id: UUID
+    username: str
+    created_at: datetime
+    is_active: bool
+    screen_job_count: int = 0
+    last_screen_at: datetime | None = None
+    strategies: list[StrategyListItemOut]
