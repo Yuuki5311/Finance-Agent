@@ -5,9 +5,9 @@ from langgraph.graph import END, START, StateGraph
 from sqlalchemy import select
 
 from finance_agent.agents.nodes.apply_user_strategy import apply_user_strategy
-from finance_agent.agents.nodes.fetch_and_report import fetch_and_report
 from finance_agent.agents.nodes.parse_intent import parse_intent
 from finance_agent.agents.nodes.persist_report import persist_report
+from finance_agent.agents.research.graph import run_research_node
 from finance_agent.agents.state import SingleStockState
 from finance_agent.db import session as db_session
 from finance_agent.db.models import Job
@@ -18,12 +18,12 @@ logger = logging.getLogger(__name__)
 def build_single_stock_graph():
     g = StateGraph(SingleStockState)
     g.add_node("parse_intent", parse_intent)
-    g.add_node("fetch_and_report", fetch_and_report)
+    g.add_node("research", run_research_node)
     g.add_node("apply_user_strategy", apply_user_strategy)
     g.add_node("persist_report", persist_report)
     g.add_edge(START, "parse_intent")
-    g.add_edge("parse_intent", "fetch_and_report")
-    g.add_edge("fetch_and_report", "apply_user_strategy")
+    g.add_edge("parse_intent", "research")
+    g.add_edge("research", "apply_user_strategy")
     g.add_edge("apply_user_strategy", "persist_report")
     g.add_edge("persist_report", END)
     return g.compile()

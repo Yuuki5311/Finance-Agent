@@ -7,6 +7,7 @@ import {
   createSingleStockJob,
   createStockGroup,
   createStrategy,
+  acceptPromotion,
   createStrategyBacktestJob,
   createStrategyCategory,
   createStrategyScreenJob,
@@ -17,14 +18,17 @@ import {
   fetchLimitUpLadder,
   getJob,
   getLimitUpNote,
+  getPromotion,
   getReport,
   listInvites,
   listStockGroups,
   listStrategies,
   listStrategyCategories,
+  patchPromotionDraft,
   patchStockGroup,
   patchStrategy,
   refreshLimitUp,
+  rejectPromotion,
   revokeInvite,
   upsertLimitUpNote,
 } from './api'
@@ -33,6 +37,7 @@ import type {
   JobResultSummary,
   LimitUpEntry,
   LimitUpLadder,
+  PromotionPayload,
   Report,
   Source,
   StockGroup,
@@ -156,10 +161,14 @@ function strategyRulesSummary(rules: Record<string, unknown> | undefined): strin
         .join('；')
     : '（无）'
   const gridOn = grid.step_pct != null && grid.buy_pct != null && grid.sell_pct != null
+  const extreme =
+    risk.range_extreme_ratio != null
+      ? `区间高低倍=${String(risk.range_extreme_ratio)} 禁再开=${String(risk.range_extreme_block_reentry ?? true)}`
+      : '区间高低倍=无'
   return [
     `入场：${entryTxt}`,
     `出场：${exitTxt}`,
-    `风控：止损=${String(risk.stop_loss_pct ?? '无')} 止盈清仓=${String(risk.take_profit_pct ?? '无')} 初始仓位=${String(risk.max_position_pct ?? '无')}`,
+    `风控：止损=${String(risk.stop_loss_pct ?? '无')} 止盈清仓=${String(risk.take_profit_pct ?? '无')} 初始仓位=${String(risk.max_position_pct ?? '无')} ${extreme}`,
     gridOn
       ? `网格：步进=${String(grid.step_pct)} 加仓=${String(grid.buy_pct)} 减仓=${String(grid.sell_pct)}`
       : '网格：（无）',
@@ -333,6 +342,8 @@ export default function App({ token, onLogout }: { token: string; onLogout: () =
   const [screenEnd, setScreenEnd] = useState(() => isoDate(new Date()))
   const [screenUniverse, setScreenUniverse] = useState<'connect_sample' | 'custom' | 'all_a'>('connect_sample')
   const [screenNotes, setScreenNotes] = useState('')
+  const [screenEnableResearchDebate, setScreenEnableResearchDebate] = useState(false)
+  const [screenDebateTopN, setScreenDebateTopN] = useState(5)
   const [screenNotesPlan, setScreenNotesPlan] = useState<JobResultSummary['notes_plan']>(null)
   const [customTickers, setCustomTickers] = useState('')
   const [stockGroups, setStockGroups] = useState<StockGroup[]>([])
@@ -365,7 +376,14 @@ export default function App({ token, onLogout }: { token: string; onLogout: () =
   const [backtestSummary, setBacktestSummary] = useState('')
   const [backtestDirection, setBacktestDirection] = useState('')
   const [backtestReturn, setBacktestReturn] = useState<number | null>(null)
+  const [promotion, setPromotion] = useState<PromotionPayload | null>(null)
+  const [promoBusy, setPromoBusy] = useState(false)
+  const [promoMsg, setPromoMsg] = useState('')
+  const [promoChangelog, setPromoChangelog] = useState('')
+  const [promoRulesText, setPromoRulesText] = useState('')
+  const [evalSummary, setEvalSummary] = useState<JobResultSummary | null>(null)
   const backtestTimer = useRef<number | null>(null)
+  const evalTimer = useRef<number | null>(null)
 
   const [limitUpLadder, setLimitUpLadder] = useState<LimitUpLadder | null>(null)
   const [limitUpBusy, setLimitUpBusy] = useState(false)
@@ -411,11 +429,57 @@ export default function App({ token, onLogout }: { token: string; onLogout: () =
       backtestTimer.current = null
     }
   }
+
+  const stopEvalPolling = () => {
+    if (evalTimer.current !== null) {
+      window.clearInterval(evalTimer.current)
+      evalTimer.current = null
+    }
+  }
+
+  const loadPromotion = async (jobId: string) => {
+    if (!token) return
+    try {
+      const payload = await getPromotion(token, jobId)
+      setPromotion(payload)
+      setPromoChangelog(payload.draft_patch?.changelog || '')
+      setPromoRulesText(
+        JSON.stringify(payload.draft_patch?.proposed_rules_json || {}, null, 2),
+      )
+      if (payload.eval_job_id) {
+        pollEvalJob(payload.eval_job_id)
+      }
+    } catch (err) {
+      setPromoMsg((err as Error).message)
+    }
+  }
+
+  const pollEvalJob = (evalJobId: string) => {
+    if (!token) return
+    stopEvalPolling()
+    evalTimer.current = window.setInterval(async () => {
+      try {
+        const job = await getJob(token, evalJobId)
+        if (job.status === 'succeeded') {
+          stopEvalPolling()
+          setEvalSummary(job.result_summary)
+          setPromoMsg('评测集对比完成')
+        } else if (job.status === 'failed') {
+          stopEvalPolling()
+          setPromoMsg(job.error_text || '评测对比失败')
+        }
+      } catch (err) {
+        stopEvalPolling()
+        setPromoMsg((err as Error).message)
+      }
+    }, POLL_MS)
+  }
   useEffect(
     () => () => {
       stopPolling()
       stopScreenPolling()
       stopBacktestPolling()
+      stopEvalPolling()
     },
     [],
   )
@@ -759,6 +823,8 @@ export default function App({ token, onLogout }: { token: string; onLogout: () =
             : undefined,
         stockGroupIds: screenUniverse === 'custom' ? selectedGroupIds : undefined,
         notes: screenNotes,
+        enableResearchDebate: screenEnableResearchDebate,
+        debateTopN: screenDebateTopN,
       })
       setScreenJobId(id)
       screenTimer.current = window.setInterval(async () => {
@@ -800,6 +866,10 @@ export default function App({ token, onLogout }: { token: string; onLogout: () =
     setBacktestSummary('')
     setBacktestDirection('')
     setBacktestReturn(null)
+    setPromotion(null)
+    setPromoMsg('')
+    setEvalSummary(null)
+    stopEvalPolling()
     setBacktestStatus('queued')
     try {
       const id = await createStrategyBacktestJob(token, {
@@ -824,6 +894,7 @@ export default function App({ token, onLogout }: { token: string; onLogout: () =
           if (job.status === 'succeeded') {
             stopBacktestPolling()
             setBacktestReport(await getReport(token, id))
+            await loadPromotion(id)
           } else if (job.status === 'failed') {
             stopBacktestPolling()
             setBacktestError(job.error_text ?? '回测任务失败')
@@ -1238,6 +1309,28 @@ export default function App({ token, onLogout }: { token: string; onLogout: () =
                   <pre className="draft-json rules-summary">
                     {strategyRulesSummary(editingSelected.latest_version?.rules_json)}
                   </pre>
+                  {(() => {
+                    const rules = editingSelected.latest_version?.rules_json
+                    const src = strategySourceText(rules)
+                    const entry = Array.isArray(rules?.entry) ? rules.entry : []
+                    const stale = entry.some((c) => {
+                      const clause = c as Record<string, unknown>
+                      const params =
+                        clause.params && typeof clause.params === 'object'
+                          ? (clause.params as Record<string, unknown>)
+                          : {}
+                      return (
+                        clause.when === 'close_above_ma' &&
+                        Number(params.window) === 20 &&
+                        /穿过|金叉|五日|十日/.test(src)
+                      )
+                    })
+                    return stale ? (
+                      <p className="msg">
+                        库中仍是旧版错误结构化规则。请点「解析并升版」写入正确 DSL；回测也会按原文重新解析执行。
+                      </p>
+                    ) : null
+                  })()}
                 </>
               )}
               <label className="field">
@@ -1338,10 +1431,18 @@ export default function App({ token, onLogout }: { token: string; onLogout: () =
                   </button>
                 )}
               </div>
-              {strategyMsg && <p className="msg">{strategyMsg}</p>}
+              {strategyMsg && (
+                <pre className="msg" style={{ whiteSpace: 'pre-wrap' }}>
+                  {strategyMsg}
+                </pre>
+              )}
               {draft && (
                 <>
-                  <p className="section-label">解析预览</p>
+                  <p className="section-label">将执行的规则</p>
+                  <pre className="draft-json rules-summary">
+                    {strategyRulesSummary(draft.rules_json)}
+                  </pre>
+                  <p className="section-label">解析预览（完整 DSL）</p>
                   <pre className="draft-json">{JSON.stringify(draft.rules_json, null, 2)}</pre>
                 </>
               )}
@@ -1856,6 +1957,33 @@ export default function App({ token, onLogout }: { token: string; onLogout: () =
                 maxLength={4000}
               />
             </label>
+            <label className="field checkbox-row">
+              <input
+                type="checkbox"
+                checked={screenEnableResearchDebate}
+                onChange={(e) => setScreenEnableResearchDebate(e.target.checked)}
+              />
+              对入选票启动多空辩论与风险门禁
+            </label>
+            {screenEnableResearchDebate && (
+              <label className="field">
+                辩论标的数量（Top-N，1–10）
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={screenDebateTopN}
+                  onChange={(e) =>
+                    setScreenDebateTopN(
+                      Math.max(1, Math.min(10, Number(e.target.value) || 5)),
+                    )
+                  }
+                />
+                <span className="muted tiny">
+                  仅对命中质量最高的 N 只跑多视角/辩论/门禁，耗时与 LLM 成本会明显增加。
+                </span>
+              </label>
+            )}
             <div className="row">
               <button
                 type="submit"
@@ -1930,15 +2058,46 @@ export default function App({ token, onLogout }: { token: string; onLogout: () =
                           <tr>
                             <th>代码</th>
                             <th>命中日期</th>
+                            <th>Signal</th>
+                            <th>风险门禁</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {screenMatches.map((match) => (
-                            <tr key={match.ticker}>
-                              <td>{match.ticker}</td>
-                              <td>{match.hit_dates.join('、')}</td>
-                            </tr>
-                          ))}
+                          {screenMatches.map((match) => {
+                            const research = match.research
+                            let signalText = '—'
+                            let gateText = '—'
+                            if (research?.skipped) {
+                              signalText = '未辩论'
+                              gateText = '—'
+                            } else if (research?.error) {
+                              signalText = '失败'
+                              gateText = research.error
+                            } else if (research?.signal || research?.risk_gate) {
+                              signalText =
+                                research.signal?.value !== undefined &&
+                                research.signal?.value !== null
+                                  ? String(research.signal.value)
+                                  : '—'
+                              if (research.risk_gate) {
+                                gateText = research.risk_gate.allowed
+                                  ? '放行'
+                                  : `阻断${
+                                      research.risk_gate.blocked_reasons?.length
+                                        ? `（${research.risk_gate.blocked_reasons.join('、')}）`
+                                        : ''
+                                    }`
+                              }
+                            }
+                            return (
+                              <tr key={match.ticker}>
+                                <td>{match.ticker}</td>
+                                <td>{match.hit_dates.join('、')}</td>
+                                <td>{signalText}</td>
+                                <td>{gateText}</td>
+                              </tr>
+                            )
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -2102,6 +2261,195 @@ export default function App({ token, onLogout }: { token: string; onLogout: () =
                 </p>
               )}
               {backtestSummary && <p className="msg">{backtestSummary}</p>}
+              {promotion?.draft_patch && (
+                <div className="notes-plan stack">
+                  <h3 className="panel-title section">归因升版</h3>
+                  <p className="muted tiny">
+                    主策略补丁草案（状态：{promotion.draft_patch.status}
+                    {promotion.eval_set_id ? ` · 评测集 ${promotion.eval_set_id}` : ''}
+                    ）
+                  </p>
+                  {(promotion.attribution?.drivers?.length ?? 0) > 0 && (
+                    <>
+                      <p className="muted tiny">归因驱动</p>
+                      <ul>
+                        {promotion.attribution!.drivers!.slice(0, 8).map((d) => (
+                          <li key={`${d.code}-${d.detail}`}>
+                            [{d.code}] {d.detail}
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                  {(promotion.draft_patch.diff_summary?.length ?? 0) > 0 && (
+                    <>
+                      <p className="muted tiny">变更摘要</p>
+                      <ul>
+                        {promotion.draft_patch.diff_summary!.map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                  {promotion.draft_patch.rationale && (
+                    <p className="msg">{promotion.draft_patch.rationale}</p>
+                  )}
+                  {(promotion.draft_patch.status === 'pending' ||
+                    promotion.draft_patch.status === 'edited') && (
+                    <>
+                      <label className="field">
+                        changelog
+                        <input
+                          value={promoChangelog}
+                          onChange={(e) => setPromoChangelog(e.target.value)}
+                        />
+                      </label>
+                      <label className="field">
+                        拟升版规则 JSON（可改）
+                        <textarea
+                          rows={8}
+                          value={promoRulesText}
+                          onChange={(e) => setPromoRulesText(e.target.value)}
+                        />
+                      </label>
+                      <div className="row">
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          disabled={promoBusy}
+                          onClick={async () => {
+                            if (!token || !backtestJobId) return
+                            setPromoBusy(true)
+                            setPromoMsg('')
+                            try {
+                              const rules = JSON.parse(promoRulesText) as Record<
+                                string,
+                                unknown
+                              >
+                              const next = await patchPromotionDraft(token, backtestJobId, {
+                                proposedRulesJson: rules,
+                                changelog: promoChangelog,
+                              })
+                              setPromotion(next)
+                              setPromoMsg('草稿已保存')
+                            } catch (err) {
+                              setPromoMsg((err as Error).message)
+                            } finally {
+                              setPromoBusy(false)
+                            }
+                          }}
+                        >
+                          保存修改
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-ghost dark"
+                          disabled={promoBusy}
+                          onClick={async () => {
+                            if (!token || !backtestJobId) return
+                            setPromoBusy(true)
+                            setPromoMsg('')
+                            try {
+                              const next = await rejectPromotion(token, backtestJobId)
+                              setPromotion(next)
+                              setPromoMsg('已拒绝升版')
+                            } catch (err) {
+                              setPromoMsg((err as Error).message)
+                            } finally {
+                              setPromoBusy(false)
+                            }
+                          }}
+                        >
+                          拒绝
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          disabled={promoBusy}
+                          onClick={async () => {
+                            if (!token || !backtestJobId) return
+                            setPromoBusy(true)
+                            setPromoMsg('')
+                            try {
+                              // Persist current editor text first if JSON valid
+                              try {
+                                const rules = JSON.parse(promoRulesText) as Record<
+                                  string,
+                                  unknown
+                                >
+                                await patchPromotionDraft(token, backtestJobId, {
+                                  proposedRulesJson: rules,
+                                  changelog: promoChangelog,
+                                })
+                              } catch {
+                                /* accept will use last saved draft */
+                              }
+                              const res = await acceptPromotion(token, backtestJobId)
+                              setPromoMsg(
+                                `已升版 v${res.version}，正在跑评测集对比…`,
+                              )
+                              await loadPromotion(backtestJobId)
+                              void listStrategies(token).then(setStrategies).catch(() => {})
+                            } catch (err) {
+                              setPromoMsg((err as Error).message)
+                            } finally {
+                              setPromoBusy(false)
+                            }
+                          }}
+                        >
+                          采纳升版
+                        </button>
+                      </div>
+                    </>
+                  )}
+                  {promotion.accepted_version_id && (
+                    <p className="note-banner ok" role="status">
+                      已采纳新版本 `{promotion.accepted_version_id}`
+                      {promotion.eval_job_id ? ` · 评测任务 ${promotion.eval_job_id}` : ''}
+                    </p>
+                  )}
+                  {evalSummary && (
+                    <div className="table-wrap">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>评测</th>
+                            <th>旧版均收益</th>
+                            <th>新版均收益</th>
+                            <th>差额</th>
+                            <th>成功用例</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr>
+                            <td>{evalSummary.eval_set_id || 'default'}</td>
+                            <td>
+                              {evalSummary.old_avg_return != null
+                                ? `${(evalSummary.old_avg_return * 100).toFixed(2)}%`
+                                : '—'}
+                            </td>
+                            <td>
+                              {evalSummary.new_avg_return != null
+                                ? `${(evalSummary.new_avg_return * 100).toFixed(2)}%`
+                                : '—'}
+                            </td>
+                            <td>
+                              {evalSummary.avg_delta_return != null
+                                ? `${(evalSummary.avg_delta_return * 100).toFixed(2)}%`
+                                : '—'}
+                            </td>
+                            <td>
+                              {evalSummary.cases_ok ?? '—'}/{evalSummary.cases_total ?? '—'}
+                              {evalSummary.pit_approx ? ' · pit_approx' : ''}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  {promoMsg && <p className="muted tiny">{promoMsg}</p>}
+                </div>
+              )}
               {backtestReport && (
                 <div className="report report-card">
                   <ReactMarkdown>{backtestReport.report_markdown}</ReactMarkdown>

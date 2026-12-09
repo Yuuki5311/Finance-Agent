@@ -35,6 +35,8 @@ def test_simulate_always_entry_holds_and_goes_up():
     assert "清仓" in out["signal_days"][-1]["note"]
     assert out["open_position"] is False
     assert out["round_trips"]
+    assert out["win_rate"] is not None
+    assert out["avg_holding_days"] is not None
     assert out["strategy_direction"] == "涨"
     assert out["strategy_return"] > 0
 

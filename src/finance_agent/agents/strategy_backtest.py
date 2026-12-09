@@ -12,8 +12,14 @@ from finance_agent.db import session as db_session
 from finance_agent.db.models import Job, RunSnapshot, Strategy, StrategyVersion
 from finance_agent.llm.gateway import LlmRoute, complete_json
 from finance_agent.strategies.backtest_multi import simulate_strategies
+from finance_agent.strategies.draft_patch import generate_draft_patch
 from finance_agent.strategies.dsl import StrategyRules
 from finance_agent.strategies.evaluate import max_entry_lookback
+from finance_agent.strategies.parse_nl import (
+    StrategyParseError,
+    parse_strategy_nl,
+    refresh_rules_from_source,
+)
 from finance_agent.strategies.universe import normalize_market_ticker
 from finance_agent.tools.registry import get_data_service
 
@@ -92,9 +98,17 @@ async def _llm_summary(job_id: UUID, metrics: dict, rules: StrategyRules) -> dic
         f"回测指标: strategy_return={metrics['strategy_return']:.4f}, "
         f"buy_hold_return={metrics['buy_hold_return']:.4f}, "
         f"max_drawdown={metrics['max_drawdown']:.4f}, "
-        f"trade_count={metrics['trade_count']}, win_rate={metrics['win_rate']}, "
+        f"trade_count={metrics['trade_count']}, "
+        f"round_trip_count={metrics.get('round_trip_count')}, "
+        f"win_rate={metrics.get('win_rate')}, "
+        f"payoff_ratio={metrics.get('payoff_ratio')}, "
+        f"avg_holding_days={metrics.get('avg_holding_days')}, "
+        f"avg_win_pct={metrics.get('avg_win_pct')}, "
+        f"avg_loss_pct={metrics.get('avg_loss_pct')}, "
         f"strategy_direction={metrics['strategy_direction']}\n"
         "请用中文总结策略优缺点，并判断是否值得改进；improvements 给出可执行建议。"
+        "已给出的 win_rate/payoff_ratio/avg_holding_days 请直接使用，不要再说「未提供」。"
+        "若某项为 null，说明没有完整开平回合，再说明样本不足即可。"
     )
     try:
         raw = await complete_json(
@@ -119,40 +133,79 @@ async def _llm_summary(job_id: UUID, metrics: dict, rules: StrategyRules) -> dic
         return _heuristic_summary(metrics, rules)
 
 
-def _rules_summary_markdown(rules: StrategyRules) -> str:
+def _rules_summary_markdown(rules: StrategyRules, *, note: str | None = None) -> str:
     lines = [
         f"- 原文：{rules.source_text or '（无）'}",
-        "- 入场："
-        + (
-            ", ".join(
-                f"`{c.when}` {c.params}" for c in rules.entry
-            )
-            if rules.entry
-            else "（无）"
-        ),
-        "- 出场："
-        + (
-            ", ".join(f"`{c.when}` {c.params}" for c in rules.exit)
-            if rules.exit
-            else "（无）"
-        ),
-        (
-            "- 风控："
-            f"止损={rules.risk.stop_loss_pct} 止盈清仓={rules.risk.take_profit_pct} "
-            f"初始仓位={rules.risk.max_position_pct}"
-        ),
-        (
-            "- 网格："
-            + (
-                f"步进={rules.grid.step_pct} 加仓={rules.grid.buy_pct} 减仓={rules.grid.sell_pct}"
-                if rules.grid.enabled
-                else "（无）"
-            )
-        ),
     ]
+    if note:
+        lines.append(f"- 说明：{note}")
+    lines.extend(
+        [
+            "- 入场："
+            + (
+                ", ".join(f"`{c.when}` {c.params}" for c in rules.entry)
+                if rules.entry
+                else "（无）"
+            ),
+            "- 出场："
+            + (
+                ", ".join(f"`{c.when}` {c.params}" for c in rules.exit)
+                if rules.exit
+                else "（无）"
+            ),
+            (
+                "- 风控："
+                f"止损={rules.risk.stop_loss_pct} 止盈清仓={rules.risk.take_profit_pct} "
+                f"初始仓位={rules.risk.max_position_pct}"
+            ),
+            (
+                "- 区间极值清仓："
+                + (
+                    f"高低价倍数>={rules.risk.range_extreme_ratio}；"
+                    f"禁再开={rules.risk.range_extreme_block_reentry}"
+                    if rules.risk.range_extreme_ratio is not None
+                    else "（无）"
+                )
+            ),
+            (
+                "- 网格："
+                + (
+                    f"步进={rules.grid.step_pct} 加仓={rules.grid.buy_pct} "
+                    f"减仓={rules.grid.sell_pct}"
+                    if rules.grid.enabled
+                    else "（无）"
+                )
+            ),
+        ]
+    )
     if rules.unparsed_clauses:
         lines.append("- 未结构化：" + "；".join(rules.unparsed_clauses))
     return "\n".join(lines)
+
+
+async def _rules_for_backtest(
+    stored: StrategyRules,
+    *,
+    job_id: UUID,
+) -> tuple[StrategyRules, str | None]:
+    """Prefer re-parse from source_text so old wrong saves cannot drive fills."""
+    source = (stored.source_text or "").strip()
+    if not source:
+        return stored, None
+    refreshed, ok = refresh_rules_from_source(stored)
+    if ok:
+        note = "已按原文重新解析后执行（覆盖库中旧版结构化规则）"
+        return refreshed, note
+    try:
+        refreshed = await parse_strategy_nl(
+            source, job_id=job_id, require_coverage=True
+        )
+        return refreshed, "已按原文（含 LLM）重新解析后执行"
+    except StrategyParseError as exc:
+        raise ValueError(
+            "策略原文无法完整映射为可执行规则，请先在策略页重新解析并升版："
+            + str(exc)
+        ) from exc
 
 
 def _report_markdown(result: dict) -> str:
@@ -173,11 +226,24 @@ def _report_markdown(result: dict) -> str:
         f"（收益 {metrics['buy_hold_return']:.2%}）",
         f"- 最大回撤：{metrics['max_drawdown']:.2%}",
         f"- 成交笔数：{metrics['trade_count']}",
+        f"- 完整回合数：{metrics.get('round_trip_count') if metrics.get('round_trip_count') is not None else '（无）'}",
         f"- 完整回合胜率："
         + (
             f"{metrics['win_rate']:.0%}"
             if metrics.get("win_rate") is not None
             else "（无完整回合）"
+        ),
+        f"- 盈亏比（均盈/|均亏|）："
+        + (
+            f"{metrics['payoff_ratio']:.2f}"
+            if metrics.get("payoff_ratio") is not None
+            else "（无）"
+        ),
+        f"- 平均持仓天数："
+        + (
+            f"{metrics['avg_holding_days']:.1f}"
+            if metrics.get("avg_holding_days") is not None
+            else "（无）"
         ),
         "",
         "## 用户说明与编排",
@@ -236,6 +302,35 @@ def _report_markdown(result: dict) -> str:
         f"- 是否建议继续迭代：{'是' if critique.get('worth_iterating') else '可先观察'}"
         f"（来源：{critique.get('source')}）"
     )
+    attribution = result.get("attribution") or {}
+    if attribution:
+        lines.extend(["", "## 结构化归因", ""])
+        for note in attribution.get("period_notes") or []:
+            lines.append(f"- {note}")
+        rel = attribution.get("relative_to_buy_hold") or {}
+        if rel:
+            lines.append(
+                f"- 相对买入持有差距：{rel.get('gap')} "
+                f"（策略 {rel.get('strategy_return')} / 持有 {rel.get('buy_hold_return')}）"
+            )
+        for issue in attribution.get("rule_issues") or []:
+            lines.append(f"- 规则问题：{issue}")
+        for driver in attribution.get("drivers") or []:
+            lines.append(f"- 驱动[{driver.get('code')}]：{driver.get('detail')}")
+        lines.append(f"- 数据标注：pit_approx={attribution.get('pit_approx')}")
+    patch = result.get("draft_patch") or {}
+    if patch:
+        lines.extend(
+            [
+                "",
+                "## 升版补丁草案",
+                f"- 状态：{patch.get('status')}",
+                f"- 说明：{patch.get('rationale') or '（无）'}",
+                "",
+            ]
+        )
+        for item in patch.get("diff_summary") or []:
+            lines.append(f"- {item}")
     return "\n".join(lines)
 
 
@@ -259,18 +354,28 @@ async def run_strategy_backtest_job(job_id: UUID) -> None:
         ticker = normalize_job_ticker(str(input_json["ticker"]))
         notes = str(input_json.get("notes") or input_json.get("orchestration_text") or "")
 
-        packed: list[tuple[str, str, StrategyRules]] = []
+        # (version_id, strategy_id, strategy_name, rules, refresh_note)
+        packed: list[tuple[str, str, str, StrategyRules, str | None]] = []
         async with db_session.async_session_factory() as session:
             for version_id in version_ids:
                 ver = await session.get(StrategyVersion, version_id)
                 if ver is None:
                     raise ValueError(f"strategy version not found: {version_id}")
                 strat = await session.get(Strategy, ver.strategy_id)
-                rules = StrategyRules.model_validate(ver.rules_json)
+                stored = StrategyRules.model_validate(ver.rules_json)
+                rules, refresh_note = await _rules_for_backtest(stored, job_id=job_id)
                 strategy_name = strat.name if strat else str(ver.strategy_id)
-                packed.append((str(version_id), strategy_name, rules))
+                packed.append(
+                    (
+                        str(version_id),
+                        str(ver.strategy_id),
+                        strategy_name,
+                        rules,
+                        refresh_note,
+                    )
+                )
 
-        lookback = max_entry_lookback([rules for _, _, rules in packed])
+        lookback = max_entry_lookback([rules for _, _, _, rules, _ in packed])
         fetch_start = (
             date.fromisoformat(start) - timedelta(days=max(lookback * 3, 40))
         ).isoformat()
@@ -284,47 +389,79 @@ async def run_strategy_backtest_job(job_id: UUID) -> None:
                 "low": float(bar.low),
                 "close": float(bar.close),
                 "volume": float(bar.volume),
+                "amount": float(bar.amount) if bar.amount is not None else None,
+                "turnover_rate": (
+                    float(bar.turnover_rate) if bar.turnover_rate is not None else None
+                ),
             }
             for bar in bars_result.bars
         ]
 
+        sim_packed = [(vid, name, rules) for vid, _, name, rules, _ in packed]
         metrics = simulate_strategies(
-            packed,
+            sim_packed,
             bars,
             start,
             end,
             orchestration_text=notes,
         )
-        critique = await _llm_summary(job_id, metrics, packed[0][2])
+        critique = await _llm_summary(job_id, metrics, packed[0][3])
         rules_summaries = []
-        for sid, name, rules in packed:
-            rules_summaries.append(f"### {name} (`{sid}`)\n{_rules_summary_markdown(rules)}")
+        for sid, _, name, rules, refresh_note in packed:
+            rules_summaries.append(
+                f"### {name} (`{sid}`)\n"
+                f"{_rules_summary_markdown(rules, note=refresh_note)}"
+            )
+        metrics_out = {
+            "strategy_return": metrics["strategy_return"],
+            "strategy_direction": metrics["strategy_direction"],
+            "buy_hold_return": metrics["buy_hold_return"],
+            "buy_hold_direction": metrics["buy_hold_direction"],
+            "max_drawdown": metrics["max_drawdown"],
+            "trade_count": metrics["trade_count"],
+            "round_trip_count": metrics.get("round_trip_count"),
+            "win_rate": metrics.get("win_rate"),
+            "payoff_ratio": metrics.get("payoff_ratio"),
+            "avg_holding_days": metrics.get("avg_holding_days"),
+            "avg_win_pct": metrics.get("avg_win_pct"),
+            "avg_loss_pct": metrics.get("avg_loss_pct"),
+            "final_equity": metrics["final_equity"],
+            "open_position": metrics["open_position"],
+        }
+        primary_vid, primary_sid, primary_name, primary_rules, _ = packed[0]
+        promo = await generate_draft_patch(
+            job_id=job_id,
+            strategy_id=UUID(primary_sid),
+            base_version_id=UUID(primary_vid),
+            rules=primary_rules,
+            metrics=metrics_out,
+            critique=critique,
+            ticker=ticker,
+            start=start,
+            end=end,
+            signal_days=metrics.get("signal_days"),
+            round_trips=metrics.get("round_trips"),
+        )
         result = {
             "ticker": ticker,
             "start": start,
             "end": end,
-            "strategy_version_id": packed[0][0],
-            "strategy_version_ids": [sid for sid, _, _ in packed],
-            "strategy_name": packed[0][1],
-            "strategy_names": [name for _, name, _ in packed],
+            "strategy_version_id": primary_vid,
+            "strategy_version_ids": [vid for vid, _, _, _, _ in packed],
+            "strategy_id": primary_sid,
+            "strategy_name": primary_name,
+            "strategy_names": [name for _, _, name, _, _ in packed],
             "notes": notes or None,
             "rules_summary": "\n\n".join(rules_summaries),
             "orchestration": metrics.get("orchestration"),
-            "metrics": {
-                "strategy_return": metrics["strategy_return"],
-                "strategy_direction": metrics["strategy_direction"],
-                "buy_hold_return": metrics["buy_hold_return"],
-                "buy_hold_direction": metrics["buy_hold_direction"],
-                "max_drawdown": metrics["max_drawdown"],
-                "trade_count": metrics["trade_count"],
-                "win_rate": metrics["win_rate"],
-                "final_equity": metrics["final_equity"],
-                "open_position": metrics["open_position"],
-            },
+            "metrics": metrics_out,
             "signal_days": metrics["signal_days"],
             "round_trips": metrics["round_trips"],
             "trades": metrics["trades"],
             "critique": critique,
+            "attribution": promo["attribution"],
+            "draft_patch": promo["draft_patch"],
+            "eval_set_id": promo["eval_set_id"],
             "sources": [
                 {
                     "index": 1,

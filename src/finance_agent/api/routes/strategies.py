@@ -23,7 +23,25 @@ from finance_agent.auth.deps import get_current_user
 from finance_agent.db.models import Job, Strategy, StrategyCategory, StrategyVersion, User
 from finance_agent.db.session import get_session
 from finance_agent.strategies.dsl import StrategyRules
-from finance_agent.strategies.parse_nl import parse_strategy_nl
+from finance_agent.strategies.parse_nl import (
+    StrategyParseError,
+    assert_parse_coverage,
+    parse_strategy_nl,
+)
+
+
+def _validated_rules(rules_json: dict) -> StrategyRules:
+    rules = StrategyRules.model_validate(rules_json)
+    source = (rules.source_text or "").strip()
+    if source:
+        try:
+            assert_parse_coverage(source, rules)
+        except StrategyParseError as exc:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                detail={"message": str(exc), "unmapped": exc.unmapped},
+            ) from exc
+    return rules
 
 router = APIRouter(prefix="/strategies", tags=["strategies"])
 
@@ -70,7 +88,13 @@ async def draft_strategy(
     body: StrategyDraftRequest,
     user: User = Depends(get_current_user),
 ):
-    rules = await parse_strategy_nl(body.text, user_id=user.id)
+    try:
+        rules = await parse_strategy_nl(body.text, user_id=user.id)
+    except StrategyParseError as exc:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail={"message": str(exc), "unmapped": exc.unmapped},
+        ) from exc
     return StrategyDraftOut(name=body.name, rules_json=rules.model_dump())
 
 
@@ -131,7 +155,7 @@ async def create_strategy(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    rules = StrategyRules.model_validate(body.rules_json)
+    rules = _validated_rules(body.rules_json)
     category = await _ensure_named_category(session, user.id, body.category)
     strat = Strategy(
         owner_user_id=user.id,
@@ -294,7 +318,7 @@ async def create_strategy_version(
     strat = await _owned_strategy(strategy_id, user, session)
     if strat.owner_user_id != user.id:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only owner can create versions")
-    rules = StrategyRules.model_validate(body.rules_json)
+    rules = _validated_rules(body.rules_json)
     latest = (
         await session.execute(
             select(StrategyVersion)

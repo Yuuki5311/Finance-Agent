@@ -78,7 +78,8 @@ _SYSTEM = (
     "你把用户的「策略选股补充说明」编译成结构化筛选条件。"
     "只能输出 JSON。能量化、且能映射到给定字段的才放进 extra_entry / hard_filters；"
     "主观叙事（如情绪好、逻辑顺、适合短线）放入 narrative；"
-    "像量化但当前不支持的（如市值、换手、行业轮动）放入 unparsed。"
+    "像量化但当前 DSL 未支持的条款（如市值阈值、行业轮动）放入 unparsed；"
+    "日线已含 volume/turnover_rate，但策略条件映射仍需显式 DSL 字段。"
     "不要发明 ticker。不要使用 always 除非用户明确说无额外条件。"
     "pct 类参数用小数（5%=0.05）。hard_filters 仅允许 exclude_st / min_close / max_close。"
 )

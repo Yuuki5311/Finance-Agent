@@ -15,7 +15,8 @@ BARS_LIVE_TTL_SECONDS = 15 * 60
 
 
 def bars_cache_key(ticker: str, start: str, end: str, adjust: str) -> str:
-    return f"bars:{ticker}:{start}:{end}:{adjust}"
+    # v2: bars include turnover_rate (BaoStock turn) alongside volume/amount.
+    return f"bars:v2:{ticker}:{start}:{end}:{adjust}"
 
 
 def bars_ttl(end: str, today: date) -> int:

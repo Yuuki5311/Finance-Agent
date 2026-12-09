@@ -173,6 +173,11 @@ class StrategyScreenJobRequest(BaseModel):
         max_length=4000,
         description="Optional free-text screening notes; quantitative parts become hard filters",
     )
+    enable_research_debate: bool = Field(
+        default=False,
+        description="When true, run multi-view debate + risk gates on Top-N matches",
+    )
+    debate_top_n: int = Field(default=5, ge=1, le=10)
 
     @field_validator("universe", mode="before")
     @classmethod
@@ -289,6 +294,28 @@ class ReportOut(BaseModel):
     job_id: UUID
     report_markdown: str
     sources: list[dict]
+
+
+class PromotionOut(BaseModel):
+    job_id: UUID
+    attribution: dict | None = None
+    draft_patch: dict | None = None
+    eval_set_id: str | None = None
+    accepted_version_id: str | None = None
+    eval_job_id: str | None = None
+
+
+class PromotionDraftPatchRequest(BaseModel):
+    proposed_rules_json: dict
+    changelog: str | None = None
+    rationale: str | None = None
+
+
+class PromotionAcceptOut(BaseModel):
+    new_version_id: UUID
+    version: int
+    eval_job_id: UUID
+    strategy_id: UUID
 
 
 class StockGroupCreateRequest(BaseModel):

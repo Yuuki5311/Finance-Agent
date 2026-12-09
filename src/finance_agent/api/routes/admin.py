@@ -69,7 +69,12 @@ def _custom_groups():
     return StockGroup.name != LIANBAN_GROUP_NAME
 
 
-JOB_TYPES = {"single_stock_analysis", "strategy_screen", "strategy_backtest"}
+JOB_TYPES = {
+    "single_stock_analysis",
+    "strategy_screen",
+    "strategy_backtest",
+    "strategy_eval_compare",
+}
 
 
 async def _user_or_404(user_id: UUID, session: AsyncSession) -> User:

@@ -13,7 +13,8 @@ from finance_agent.data.types import Bar, BarsResult, DataMeta
 # BaoStock adjustflag: 1=hfq, 2=qfq, 3=none
 _ADJUST_FLAGS = {"hfq": "1", "qfq": "2", "none": "3"}
 _BS_LOCK = threading.Lock()
-_FIELDS = "date,open,high,low,close,volume,amount"
+# `turn` = 换手率（百分比数值，如 2.5 表示 2.5%）
+_FIELDS = "date,open,high,low,close,volume,amount,turn"
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -148,7 +149,13 @@ def _fetch_bars_locked(bs_code: str, start: str, end: str, adjust: str) -> list[
             raise RuntimeError(f"baostock query failed: {rs.error_msg}")
         bars: list[Bar] = []
         while rs.next():
-            d, o, h, low, c, v, a = rs.get_row_data()
+            row = rs.get_row_data()
+            # Compatible with older mocks that omit `turn`.
+            if len(row) >= 8:
+                d, o, h, low, c, v, a, turn = row[:8]
+            else:
+                d, o, h, low, c, v, a = row[:7]
+                turn = ""
             o_f, h_f, l_f, c_f = _to_float(o), _to_float(h), _to_float(low), _to_float(c)
             if None in (o_f, h_f, l_f, c_f):
                 continue  # suspended day / missing prices
@@ -161,6 +168,7 @@ def _fetch_bars_locked(bs_code: str, start: str, end: str, adjust: str) -> list[
                     close=c_f,
                     volume=_to_float(v) or 0.0,
                     amount=_to_float(a),
+                    turnover_rate=_to_float(turn),
                 )
             )
         return bars

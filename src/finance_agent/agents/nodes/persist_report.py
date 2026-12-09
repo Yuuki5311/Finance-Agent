@@ -30,6 +30,14 @@ async def persist_report(state: SingleStockState) -> dict:
             "sources": state["sources"],
             "strategy_version_id": (fit or {}).get("strategy_version_id") if fit else None,
             "strategy_fit": fit,
+            "view_reports": state.get("view_reports"),
+            "investment_debate_state": state.get("investment_debate_state"),
+            "investment_plan": state.get("investment_plan"),
+            "signal": state.get("signal"),
+            "risk_debate_state": state.get("risk_debate_state"),
+            "risk_gate": state.get("risk_gate"),
+            "investment_memo": state.get("investment_memo"),
+            "scorecard": state.get("scorecard"),
         }
         await session.commit()
     return {}

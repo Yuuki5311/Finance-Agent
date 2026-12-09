@@ -70,39 +70,5 @@ def simulate_strategy(
         trade.pop("strategy_name", None)
         trade.pop("conflict", None)
         trade.pop("suppressed_by", None)
-
-    round_trips: list[dict[str, Any]] = []
-    cycle_entry_date: str | None = None
-    cycle_cost = 0.0
-    cycle_bought = 0.0
-    cycle_qty = 0.0
-    for trade in result["trades"]:
-        if trade["side"] == "buy":
-            if cycle_entry_date is None:
-                cycle_entry_date = trade["date"]
-            cycle_cost += trade["price"] * trade["shares"]
-            cycle_bought += trade["shares"]
-            cycle_qty += trade["shares"]
-        elif trade["side"] == "sell":
-            cycle_qty -= trade["shares"]
-            if cycle_qty <= 1e-9 and cycle_entry_date is not None:
-                avg_entry = (cycle_cost / cycle_bought) if cycle_bought > 0 else trade["price"]
-                pnl = (trade["price"] / float(avg_entry) - 1.0) if avg_entry else 0.0
-                round_trips.append(
-                    {
-                        "entry_date": cycle_entry_date,
-                        "exit_date": trade["date"],
-                        "entry_price": avg_entry,
-                        "exit_price": trade["price"],
-                        "return_pct": pnl,
-                        "exit_reason": trade["reason"],
-                    }
-                )
-                cycle_entry_date = None
-                cycle_cost = 0.0
-                cycle_bought = 0.0
-                cycle_qty = 0.0
-    wins = sum(1 for t in round_trips if t["return_pct"] > 0)
-    result["round_trips"] = round_trips
-    result["win_rate"] = (wins / len(round_trips)) if round_trips else None
+    # round_trips / win_rate / payoff_ratio / avg_holding_days come from simulate_strategies
     return result

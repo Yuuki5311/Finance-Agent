@@ -379,6 +379,11 @@ async def fetch_and_report(state: SingleStockState) -> dict:
     if change_pct is not None:
         lines.append(f"- 窗口涨跌幅（收盘对收盘）：{change_pct:.2f}% {ref}")
     lines.append(f"- 最新成交量：{_fmt(last['volume'])} {ref}")
+    if last.get("amount") is not None:
+        lines.append(f"- 最新成交额：{_fmt(last['amount'])} {ref}")
+    turn = last.get("turnover_rate")
+    if turn is not None:
+        lines.append(f"- 最新换手率：{float(turn):.2f}% {ref}")
     lines.append("")
 
     # --- Fetch fundamentals + company context before writing sections ---

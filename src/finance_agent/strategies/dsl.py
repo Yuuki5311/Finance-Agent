@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 RuleWhen = Literal[
     "close_above_ma",
@@ -60,6 +60,9 @@ class RiskRules(BaseModel):
     stop_loss_pct: float | None = None
     take_profit_pct: float | None = None
     max_position_pct: float | None = None
+    # In-range high/low extreme: liquidate when high/low >= ratio (from backtest start).
+    range_extreme_ratio: float | None = None
+    range_extreme_block_reentry: bool = False
 
     @field_validator("stop_loss_pct", "take_profit_pct", "max_position_pct")
     @classmethod
@@ -68,6 +71,15 @@ class RiskRules(BaseModel):
             return v
         if v <= 0 or v > 1:
             raise ValueError("risk percentages must be in (0, 1]")
+        return float(v)
+
+    @field_validator("range_extreme_ratio")
+    @classmethod
+    def _extreme_ratio(cls, v: float | None) -> float | None:
+        if v is None:
+            return v
+        if v <= 1.0 or v > 20.0:
+            raise ValueError("range_extreme_ratio must be in (1, 20]")
         return float(v)
 
 
@@ -124,14 +136,23 @@ class StrategyRules(BaseModel):
     unparsed_clauses: list[str] = Field(default_factory=list)
     reserved: ReservedSignals = Field(default_factory=ReservedSignals)
 
-    def model_post_init(self, __context: Any) -> None:
+    @model_validator(mode="after")
+    def _validate_and_defaults(self) -> StrategyRules:
+        if (
+            self.risk.range_extreme_ratio is not None
+            and not self.risk.range_extreme_block_reentry
+        ):
+            self.risk = self.risk.model_copy(
+                update={"range_extreme_block_reentry": True}
+            )
         if not self.entry and not self.exit and not any(
             [
                 self.risk.stop_loss_pct,
                 self.risk.take_profit_pct,
                 self.risk.max_position_pct,
+                self.risk.range_extreme_ratio,
             ]
         ) and not self.grid.enabled:
-            # Allow empty structured rules if there are unparsed clauses (NL leftovers).
             if not self.unparsed_clauses:
                 raise ValueError("strategy must contain at least one entry/exit/risk rule")
+        return self

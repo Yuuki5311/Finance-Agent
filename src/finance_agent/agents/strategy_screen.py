@@ -5,6 +5,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 
+from finance_agent.agents.research.graph import run_research_for_ticker
 from finance_agent.db import session as db_session
 from finance_agent.db.models import Job, RunSnapshot, StrategyVersion
 from finance_agent.strategies.dsl import StrategyRules
@@ -57,6 +58,13 @@ async def _fail_job(job_id: UUID, exc: BaseException) -> None:
             await session.commit()
 
 
+def _match_quality(match: dict) -> tuple:
+    """Higher is better: more hit dates, then latest hit date."""
+    hits = list(match.get("hit_dates") or [])
+    latest = max(hits) if hits else ""
+    return (len(hits), latest)
+
+
 def _report_markdown(result: dict) -> str:
     lines: list[str] = []
     if result.get("universe_note"):
@@ -90,6 +98,11 @@ def _report_markdown(result: dict) -> str:
             f"- 扫描数量：{result['scanned']}",
             f"- 命中数量：{len(result['matches'])}",
             f"- 错误数量：{len(result['errors'])}",
+            (
+                f"- 研究辩论：已对 Top-{result.get('debate_top_n')} 入选票运行"
+                if result.get("research_ran")
+                else "- 研究辩论：未启用"
+            ),
             "",
             "## 命中",
         ]
@@ -99,6 +112,17 @@ def _report_markdown(result: dict) -> str:
     for match in result["matches"]:
         dates = "、".join(match["hit_dates"])
         lines.append(f"- `{match['ticker']}`：{dates}")
+        research = match.get("research") or {}
+        if research.get("error"):
+            lines.append(f"  - 研究失败：{research['error']}")
+        elif research.get("signal") is not None or research.get("risk_gate") is not None:
+            sig = research.get("signal") or {}
+            gate = research.get("risk_gate") or {}
+            lines.append(
+                f"  - Signal={sig.get('value')}；门禁="
+                f"{'放行' if gate.get('allowed', True) else '阻断'}"
+                f"（{', '.join(gate.get('blocked_reasons') or []) or '无阻断原因'}）"
+            )
     if result["errors"]:
         lines.extend(["", "## 扫描错误"])
         for error in result["errors"]:
@@ -243,6 +267,58 @@ async def run_strategy_screen_job(job_id: UUID) -> None:
             result["progress"] = {"done": index, "total": len(tickers)}
             if index % _PROGRESS_COMMIT_INTERVAL == 0:
                 await _save_progress(job_id, result)
+
+        enable_research = bool(input_json.get("enable_research_debate"))
+        debate_top_n = int(input_json.get("debate_top_n") or 5)
+        debate_top_n = max(1, min(10, debate_top_n))
+        result["enable_research_debate"] = enable_research
+        result["debate_top_n"] = debate_top_n
+        result["research_ran"] = False
+        if enable_research and result["matches"]:
+            ranked = sorted(result["matches"], key=_match_quality, reverse=True)
+            targets = ranked[:debate_top_n]
+            target_tickers = {m["ticker"] for m in targets}
+            result["research_ran"] = True
+            result["progress"] = {
+                "done": result.get("scanned") or 0,
+                "total": result.get("progress", {}).get("total") or len(tickers),
+                "research_done": 0,
+                "research_total": len(targets),
+            }
+            await _save_progress(job_id, result)
+            for r_index, match in enumerate(targets, start=1):
+                as_of = str((match.get("hit_dates") or [end])[-1] or end)
+                research = await run_research_for_ticker(
+                    job_id=job_id,
+                    user_id=job.owner_user_id,
+                    ticker=match["ticker"],
+                    as_of=as_of,
+                )
+                # Attach compact research onto the match object in result["matches"]
+                for item in result["matches"]:
+                    if item["ticker"] != match["ticker"]:
+                        continue
+                    item["research"] = {
+                        "signal": research.get("signal"),
+                        "risk_gate": research.get("risk_gate"),
+                        "investment_plan": research.get("investment_plan"),
+                        "error": research.get("error"),
+                    }
+                    break
+                result["progress"] = {
+                    **(result.get("progress") or {}),
+                    "research_done": r_index,
+                    "research_total": len(targets),
+                }
+                await _save_progress(job_id, result)
+            # Mark non-target matches explicitly skipped
+            for item in result["matches"]:
+                if item["ticker"] in target_tickers:
+                    continue
+                item.setdefault(
+                    "research",
+                    {"skipped": True, "reason": "outside_debate_top_n"},
+                )
 
         async with db_session.async_session_factory() as session:
             persisted = await session.get(Job, job_id)

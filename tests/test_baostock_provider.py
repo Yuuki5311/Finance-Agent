@@ -36,11 +36,12 @@ async def test_get_bars_maps_and_runs_in_thread(monkeypatch):
 
     def fake_query(code, fields, **kw):
         calls["code"] = code
+        calls["fields"] = fields
         calls["kw"] = kw
         return _Result(
             [
-                ["2024-01-02", "10.0", "10.5", "9.8", "10.2", "1000", "10200"],
-                ["2024-01-03", "", "", "", "", "0", ""],  # suspended
+                ["2024-01-02", "10.0", "10.5", "9.8", "10.2", "1000", "10200", "1.25"],
+                ["2024-01-03", "", "", "", "", "0", "", ""],  # suspended
             ]
         )
 
@@ -50,9 +51,13 @@ async def test_get_bars_maps_and_runs_in_thread(monkeypatch):
 
     res = await BaoStockMarketProvider().get_bars("600000.SH", "2024-01-01", "2024-01-05")
     assert calls["code"] == "sh.600000"
+    assert "turn" in calls["fields"]
+    assert "volume" in calls["fields"]
     assert calls["kw"]["adjustflag"] == "2"
     assert calls["logout"] is True
     assert len(res.bars) == 1 and res.bars[0].close == 10.2
+    assert res.bars[0].volume == 1000.0
+    assert res.bars[0].turnover_rate == 1.25
     assert res.meta.source == "baostock"
     assert res.meta.pit_approx is True and res.meta.pit_compliant is False
 

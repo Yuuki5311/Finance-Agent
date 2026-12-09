@@ -9,6 +9,8 @@ class Bar(BaseModel):
     close: float
     volume: float
     amount: float | None = None
+    # BaoStock `turn`: percent units, e.g. 2.5 means 2.5% turnover that day.
+    turnover_rate: float | None = None
 
 
 class DataMeta(BaseModel):

@@ -15,11 +15,14 @@ IntentKind = Literal[
     "exit",
     "stop_loss",
     "take_profit",
+    "range_extreme_clear",
 ]
 IntentSide = Literal["buy", "sell", "none"]
 
 BUY_LIKE = frozenset({"entry", "scale_in"})
-SELL_LIKE = frozenset({"scale_out", "exit", "stop_loss", "take_profit", "liquidate"})
+SELL_LIKE = frozenset(
+    {"scale_out", "exit", "stop_loss", "take_profit", "liquidate", "range_extreme_clear"}
+)
 
 
 class Intent(TypedDict):
@@ -48,6 +51,10 @@ def compute_intent(
     avg_cost: float | None,
     anchor_price: float | None,
     initial_cash: float,
+    reentry_blocked: bool = False,
+    range_low: float | None = None,
+    range_high: float | None = None,
+    range_extreme_just_hit: bool = False,
 ) -> Intent:
     """Return the action this strategy would take at today's close."""
     if not bars_through_today:
@@ -55,6 +62,31 @@ def compute_intent(
     close = float(bars_through_today[-1]["close"])
     initial_pct = rules.risk.max_position_pct if rules.risk.max_position_pct is not None else 1.0
     initial_pct = min(max(initial_pct, 0.01), 1.0)
+
+    # Range extreme clear has priority over grid/exit when just triggered.
+    if (
+        range_extreme_just_hit
+        and rules.risk.range_extreme_ratio is not None
+        and shares > 0
+    ):
+        return {
+            "kind": "range_extreme_clear",
+            "side": "sell",
+            "budget_pct": None,
+            "qty_fraction_of_shares": 1.0,
+            "details": [
+                {
+                    "note": (
+                        f"range_extreme high/low>="
+                        f"{rules.risk.range_extreme_ratio} "
+                        f"(high={range_high}, low={range_low})"
+                    )
+                }
+            ],
+        }
+
+    if reentry_blocked:
+        return _hold([{"note": "reentry_blocked after range_extreme_clear"}])
 
     if shares <= 0:
         ok, details = entries_passed(rules, bars_through_today)

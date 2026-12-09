@@ -8,6 +8,7 @@ from finance_agent.strategies.backtest_intent import BUY_LIKE, SELL_LIKE, Intent
 from finance_agent.strategies.dsl import StrategyRules
 from finance_agent.strategies.evaluate import max_entry_lookback
 from finance_agent.strategies.orchestration import parse_orchestration, strategy_allowed
+from finance_agent.strategies.round_trips import summarize_round_trips
 
 _SIGNAL_LABELS = {
     "entry": "买入",
@@ -15,6 +16,7 @@ _SIGNAL_LABELS = {
     "stop_loss": "卖出（止损）",
     "take_profit": "清仓（止盈）",
     "liquidate": "清仓",
+    "range_extreme_clear": "清仓（区间高低价达到倍数）",
     "scale_in": "加仓",
     "scale_out": "减仓",
 }
@@ -161,6 +163,19 @@ def simulate_strategies(
     avg_cost: float | None = None
     # Per-strategy anchors so each grid bookkeeping stays coherent when compatible.
     anchors: dict[str, float | None] = {sid: None for sid in default_order}
+    reentry_blocked = False
+    range_low: float | None = None
+    range_high: float | None = None
+    # Use the strictest (lowest) extreme ratio among strategies that define one.
+    extreme_ratios = [
+        float(rules.risk.range_extreme_ratio)
+        for _, _, rules in strategies
+        if rules.risk.range_extreme_ratio is not None
+    ]
+    extreme_ratio = min(extreme_ratios) if extreme_ratios else None
+    block_reentry = any(
+        rules.risk.range_extreme_block_reentry for _, _, rules in strategies
+    )
 
     trades: list[dict[str, Any]] = []
     signal_days: list[dict[str, Any]] = []
@@ -181,11 +196,29 @@ def simulate_strategies(
         close = float(bar["close"])
         if trade_date < start or trade_date > end:
             continue
+        # Track range extremes from backtest start using high/low.
+        bar_low = float(bar.get("low") if bar.get("low") is not None else close)
+        bar_high = float(bar.get("high") if bar.get("high") is not None else close)
+        range_low = bar_low if range_low is None else min(range_low, bar_low)
+        range_high = bar_high if range_high is None else max(range_high, bar_high)
+        range_extreme_just_hit = False
+        if (
+            extreme_ratio is not None
+            and not reentry_blocked
+            and range_low is not None
+            and range_high is not None
+            and range_low > 0
+            and range_high / range_low >= extreme_ratio
+        ):
+            range_extreme_just_hit = True
+
         window = bars[: index + 1]
         if len(window) < lookback:
             equity = cash + shares * close
             equity_curve.append({"date": trade_date, "equity": equity, "position": shares > 0})
-            continue
+            # Still allow extreme clear even during warmup if in position.
+            if not (range_extreme_just_hit and shares > 0):
+                continue
 
         in_position = shares > 0
         intents: list[tuple[str, Intent]] = []
@@ -199,6 +232,10 @@ def simulate_strategies(
                 avg_cost=avg_cost,
                 anchor_price=anchors.get(sid),
                 initial_cash=initial_cash,
+                reentry_blocked=reentry_blocked,
+                range_low=range_low,
+                range_high=range_high,
+                range_extreme_just_hit=range_extreme_just_hit,
             )
             if intent["kind"] != "hold":
                 intents.append((sid, intent))
@@ -260,7 +297,12 @@ def simulate_strategies(
             )
             if new_anchor is not None or shares == 0:
                 anchors[sid] = new_anchor
+            if intent["kind"] == "range_extreme_clear" and block_reentry:
+                reentry_blocked = True
             if trade is None:
+                # Extreme hit while flat still blocks future entry.
+                if intent["kind"] == "range_extreme_clear" and block_reentry:
+                    reentry_blocked = True
                 continue
             trade = {
                 **trade,
@@ -275,6 +317,8 @@ def simulate_strategies(
             note = f"{name_by_id[sid]} · {note}"
             if conflict:
                 note += "（冲突日已执行）"
+            if intent["kind"] == "range_extreme_clear" and block_reentry:
+                note += "；此后禁止再开仓"
             signal.update(
                 {
                     "note": note,
@@ -285,6 +329,10 @@ def simulate_strategies(
                 }
             )
             signal_days.append(signal)
+
+        # Flat + extreme hit: still lock re-entry for the rest of the session.
+        if range_extreme_just_hit and block_reentry:
+            reentry_blocked = True
 
         # Record suppressed intents as signal markers (no fill)
         for sid, intent, conflict, suppressed in to_execute:
@@ -353,6 +401,8 @@ def simulate_strategies(
     direction = "涨" if strategy_return > 0 else ("跌" if strategy_return < 0 else "平")
     buy_hold_direction = "涨" if buy_hold_return > 0 else ("跌" if buy_hold_return < 0 else "平")
 
+    trip_stats = summarize_round_trips(trades)
+
     return {
         "initial_cash": initial_cash,
         "final_equity": final_equity,
@@ -362,8 +412,13 @@ def simulate_strategies(
         "buy_hold_direction": buy_hold_direction,
         "max_drawdown": max_drawdown,
         "trade_count": len(trades),
-        "round_trips": [],
-        "win_rate": None,
+        "round_trips": trip_stats["round_trips"],
+        "win_rate": trip_stats["win_rate"],
+        "payoff_ratio": trip_stats["payoff_ratio"],
+        "avg_holding_days": trip_stats["avg_holding_days"],
+        "avg_win_pct": trip_stats["avg_win_pct"],
+        "avg_loss_pct": trip_stats["avg_loss_pct"],
+        "round_trip_count": trip_stats["round_trip_count"],
         "trades": trades,
         "signal_days": signal_days,
         "equity_curve": equity_curve,

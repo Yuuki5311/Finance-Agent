@@ -12,10 +12,24 @@ export const API_BASE: string = defaultApiBase()
 
 export type Source = Record<string, unknown>
 
+export interface StrategyScreenMatchResearch {
+  signal?: { value?: number; reasoning?: string | null } | null
+  risk_gate?: {
+    allowed?: boolean
+    blocked_reasons?: string[]
+    caps_applied?: string[]
+  } | null
+  investment_plan?: { stance?: string; summary?: string } | null
+  error?: string | null
+  skipped?: boolean
+  reason?: string
+}
+
 export interface StrategyScreenMatch {
   ticker: string
   hit_dates: string[]
   per_strategy?: Array<{ strategy_version_id: string; notes: unknown }>
+  research?: StrategyScreenMatchResearch | null
 }
 
 export interface JobResultSummary {
@@ -41,6 +55,56 @@ export interface JobResultSummary {
   buy_hold_return?: number | null
   trade_count?: number | null
   critique_summary?: string | null
+  draft_patch_status?: string | null
+  eval_set_id?: string | null
+  accepted_version_id?: string | null
+  eval_job_id?: string | null
+  cases_ok?: number | null
+  cases_total?: number | null
+  old_avg_return?: number | null
+  new_avg_return?: number | null
+  avg_delta_return?: number | null
+  pit_approx?: boolean | null
+}
+
+export interface PromotionDraft {
+  status?: string
+  base_strategy_version_id?: string
+  strategy_id?: string
+  base_rules_json?: Record<string, unknown>
+  proposed_rules_json?: Record<string, unknown>
+  diff_summary?: string[]
+  rationale?: string
+  changelog?: string
+  source?: string
+  patch_error?: string | null
+}
+
+export interface PromotionPayload {
+  job_id: string
+  attribution: {
+    drivers?: Array<{ code?: string; detail?: string }>
+    rule_issues?: string[]
+    period_notes?: string[]
+    relative_to_buy_hold?: {
+      strategy_return?: number
+      buy_hold_return?: number
+      gap?: number
+    }
+    pit_approx?: boolean
+    critique_summary?: string
+  } | null
+  draft_patch: PromotionDraft | null
+  eval_set_id?: string | null
+  accepted_version_id?: string | null
+  eval_job_id?: string | null
+}
+
+export interface PromotionAcceptResult {
+  new_version_id: string
+  version: number
+  eval_job_id: string
+  strategy_id: string
 }
 
 export interface JobStatus {
@@ -91,8 +155,24 @@ async function request<T>(path: string, init: RequestInit = {}, token?: string):
     let detail = res.statusText
     try {
       const body = await res.json()
-      if (typeof body.detail === 'string') detail = body.detail
-      else if (body.detail) detail = JSON.stringify(body.detail)
+      if (typeof body.detail === 'string') {
+        detail = body.detail
+      } else if (body.detail && typeof body.detail === 'object') {
+        const d = body.detail as { message?: unknown; unmapped?: unknown }
+        if (typeof d.message === 'string') {
+          const unmapped = Array.isArray(d.unmapped)
+            ? d.unmapped.filter((x): x is string => typeof x === 'string')
+            : []
+          detail =
+            unmapped.length > 0
+              ? `${d.message}\n未覆盖：\n- ${unmapped.join('\n- ')}`
+              : d.message
+        } else {
+          detail = JSON.stringify(body.detail)
+        }
+      } else if (body.detail) {
+        detail = JSON.stringify(body.detail)
+      }
     } catch {
       /* ignore non-JSON body */
     }
@@ -235,6 +315,49 @@ export async function createStrategyBacktestJob(
   return data.job_id
 }
 
+export async function getPromotion(token: string, jobId: string): Promise<PromotionPayload> {
+  return request<PromotionPayload>(`/jobs/${jobId}/promotion`, undefined, token)
+}
+
+export async function patchPromotionDraft(
+  token: string,
+  jobId: string,
+  body: {
+    proposedRulesJson: Record<string, unknown>
+    changelog?: string
+    rationale?: string
+  },
+): Promise<PromotionPayload> {
+  return request<PromotionPayload>(
+    `/jobs/${jobId}/promotion/draft`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        proposed_rules_json: body.proposedRulesJson,
+        changelog: body.changelog ?? null,
+        rationale: body.rationale ?? null,
+      }),
+    },
+    token,
+  )
+}
+
+export async function rejectPromotion(token: string, jobId: string): Promise<PromotionPayload> {
+  return request<PromotionPayload>(
+    `/jobs/${jobId}/promotion/reject`,
+    { method: 'POST', body: '{}' },
+    token,
+  )
+}
+
+export async function acceptPromotion(token: string, jobId: string): Promise<PromotionAcceptResult> {
+  return request<PromotionAcceptResult>(
+    `/jobs/${jobId}/promotion/accept`,
+    { method: 'POST', body: '{}' },
+    token,
+  )
+}
+
 export function getJob(token: string, jobId: string): Promise<JobStatus> {
   return request<JobStatus>(`/jobs/${jobId}`, {}, token)
 }
@@ -300,6 +423,8 @@ export interface StrategyScreenJobInput {
   stockGroupIds?: string[]
   sampleSize?: number
   notes?: string
+  enableResearchDebate?: boolean
+  debateTopN?: number
 }
 
 export interface StockGroup {
@@ -326,6 +451,8 @@ export async function createStrategyScreenJob(token: string, input: StrategyScre
         stock_group_ids: input.stockGroupIds,
         sample_size: input.sampleSize,
         notes: input.notes?.trim() || undefined,
+        enable_research_debate: Boolean(input.enableResearchDebate),
+        debate_top_n: input.debateTopN ?? 5,
       }),
     },
     token,
